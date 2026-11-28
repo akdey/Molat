@@ -31,6 +31,7 @@ import type {
   AddaVisibility,
 } from '../types/book';
 import { BookCover } from './BookCover';
+import { InlineSpinner } from './InlineSpinner';
 
 const POST_TYPE_LABELS: Record<AddaPostType, string> = {
   note: 'Marginalia',
@@ -348,7 +349,7 @@ export const AddaScreen: React.FC = () => {
               disabled={submitting || !content.trim()}
               className="px-5 py-2.5 rounded-button bg-accent hover:bg-accent-hover text-white text-xs font-medium min-h-[44px] cursor-pointer disabled:opacity-50 inline-flex items-center gap-1.5"
             >
-              <Send size={14} />
+              {submitting ? <InlineSpinner /> : <Send size={14} />}
               <span>{submitting ? 'Publishing...' : 'Publish'}</span>
             </button>
           </div>

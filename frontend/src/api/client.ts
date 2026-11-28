@@ -10,6 +10,23 @@ export interface ApiFetchOptions extends RequestInit {
   skipAuth?: boolean;
 }
 
+type NetworkListener = (inFlightCount: number) => void;
+const networkListeners = new Set<NetworkListener>();
+let inFlightCount = 0;
+
+function notifyNetwork(delta: 1 | -1) {
+  inFlightCount = Math.max(0, inFlightCount + delta);
+  networkListeners.forEach((cb) => cb(inFlightCount));
+}
+
+export function subscribeNetworkActivity(listener: NetworkListener): () => void {
+  networkListeners.add(listener);
+  listener(inFlightCount);
+  return () => {
+    networkListeners.delete(listener);
+  };
+}
+
 /**
  * Centralized Network Interceptor for Molat REST API.
  * - Auto-resolves API_BASE
@@ -39,7 +56,13 @@ export async function apiFetch<T>(endpoint: string, options: ApiFetchOptions = {
   }
 
   // 3. Execution
-  const res = await fetch(url, { ...options, headers });
+  notifyNetwork(1);
+  let res: Response;
+  try {
+    res = await fetch(url, { ...options, headers });
+  } finally {
+    notifyNetwork(-1);
+  }
 
   // 4. Response Interceptor: Capture Auth Token from Headers
   const authHeader = res.headers.get('Authorization') || res.headers.get('X-Auth-Token');

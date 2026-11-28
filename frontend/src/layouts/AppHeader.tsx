@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   BookOpen,
@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import { useLibraryStore } from '../store/useLibraryStore';
+import { subscribeNetworkActivity } from '../api/client';
 import { TopProgressBar } from '../components/TopProgressBar';
 import { NotificationBell } from '../components/NotificationBell';
 
@@ -59,6 +60,13 @@ export const AppHeader: React.FC<AppHeaderProps> = ({ switchTab }) => {
   } = useLibraryStore();
 
   const [searchOpen, setSearchOpen] = useState(false);
+  const [networkBusy, setNetworkBusy] = useState(false);
+
+  useEffect(() => {
+    return subscribeNetworkActivity((count) => {
+      setNetworkBusy(count > 0);
+    });
+  }, []);
 
   const handleQuickSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -245,8 +253,8 @@ export const AppHeader: React.FC<AppHeaderProps> = ({ switchTab }) => {
         </AnimatePresence>
       </div>
 
-      {/* Indeterminate Progress Bar during background refresh */}
-      <TopProgressBar visible={refreshing && books.length > 0} />
+      {/* Indeterminate Progress Bar during any in-flight API action or background refresh */}
+      <TopProgressBar visible={refreshing || networkBusy} />
     </header>
   );
 };

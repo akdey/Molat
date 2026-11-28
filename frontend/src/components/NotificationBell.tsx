@@ -3,6 +3,7 @@ import { Bell, CheckCheck, Users, MessageSquare, Sparkles, Clock, X, Check } fro
 import { useLibraryStore } from '../store/useLibraryStore';
 import { acceptAlcoveInvite, declineAlcoveInvite } from '../api/client';
 import type { AppNotification } from '../types/book';
+import { InlineSpinner } from './InlineSpinner';
 
 type TabId =
   | 'home'
@@ -60,7 +61,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ switchTab })
   } = useLibraryStore();
 
   const [open, setOpen] = useState(false);
-  const [busyId, setBusyId] = useState<string | null>(null);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -105,7 +106,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ switchTab })
     e.stopPropagation();
     const inviteId = notif.metadata?.invite_id || notif.reference_id;
     if (!inviteId) return;
-    setBusyId(notif.id);
+    setBusyKey(`${notif.id}:${action}`);
     try {
       if (action === 'accept') {
         const res = await acceptAlcoveInvite(String(inviteId));
@@ -122,7 +123,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ switchTab })
     } catch (err: any) {
       addToast(err.message || 'Could not process invitation', 'error');
     } finally {
-      setBusyId(null);
+      setBusyKey(null);
     }
   };
 
@@ -229,20 +230,21 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ switchTab })
                         <div className="flex items-center gap-2 pt-1">
                           <button
                             type="button"
-                            disabled={busyId === notif.id}
+                            disabled={busyKey?.startsWith(`${notif.id}:`)}
                             onClick={(e) => handleInviteAction(e, notif, 'accept')}
                             className="px-2.5 py-1 rounded-button bg-accent hover:bg-accent-hover text-white text-2xs font-medium inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
                           >
-                            <Check size={11} />
-                            <span>Accept</span>
+                            {busyKey === `${notif.id}:accept` ? <InlineSpinner /> : <Check size={11} />}
+                            <span>{busyKey === `${notif.id}:accept` ? 'Joining...' : 'Accept'}</span>
                           </button>
                           <button
                             type="button"
-                            disabled={busyId === notif.id}
+                            disabled={busyKey?.startsWith(`${notif.id}:`)}
                             onClick={(e) => handleInviteAction(e, notif, 'decline')}
-                            className="px-2.5 py-1 rounded-button border border-rule dark:border-rule-dark bg-canvas dark:bg-canvas-dark text-ink-secondary hover:text-ink text-2xs font-medium cursor-pointer disabled:opacity-50"
+                            className="px-2.5 py-1 rounded-button border border-rule dark:border-rule-dark bg-canvas dark:bg-canvas-dark text-ink-secondary hover:text-ink text-2xs font-medium inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
                           >
-                            Decline
+                            {busyKey === `${notif.id}:decline` && <InlineSpinner />}
+                            <span>{busyKey === `${notif.id}:decline` ? 'Declining...' : 'Decline'}</span>
                           </button>
                         </div>
                       )}

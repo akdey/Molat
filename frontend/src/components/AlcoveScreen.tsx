@@ -29,6 +29,7 @@ import {
   lookupReaders,
   type ReaderLookupItem,
 } from '../api/client';
+import { InlineSpinner } from './InlineSpinner';
 
 export const AlcoveScreen: React.FC = () => {
   const {
@@ -49,7 +50,8 @@ export const AlcoveScreen: React.FC = () => {
   const [inviteQuery, setInviteQuery] = useState('');
   const [lookupResults, setLookupResults] = useState<ReaderLookupItem[]>([]);
   const [searchingReaders, setSearchingReaders] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
+  const busy = busyAction !== null;
 
   const alcoves = alcoveOverview?.alcoves || [];
   const pendingInvitesForMe = alcoveOverview?.pending_invites_for_me || [];
@@ -82,7 +84,7 @@ export const AlcoveScreen: React.FC = () => {
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newAlcoveName.trim()) return;
-    setBusy(true);
+    setBusyAction('create');
     try {
       await createAlcove(newAlcoveName.trim());
       setNewAlcoveName('');
@@ -91,12 +93,12 @@ export const AlcoveScreen: React.FC = () => {
     } catch (err: any) {
       addToast(err.message || 'Could not create Alcove', 'error');
     } finally {
-      setBusy(false);
+      setBusyAction(null);
     }
   };
 
   const handleAcceptInvite = async (inviteId: string) => {
-    setBusy(true);
+    setBusyAction(`accept:${inviteId}`);
     try {
       const res = await acceptAlcoveInvite(inviteId);
       await Promise.all([loadAlcoves(), loadNotifications()]);
@@ -104,12 +106,12 @@ export const AlcoveScreen: React.FC = () => {
     } catch (err: any) {
       addToast(err.message || 'Could not accept invitation', 'error');
     } finally {
-      setBusy(false);
+      setBusyAction(null);
     }
   };
 
   const handleDeclineInvite = async (inviteId: string) => {
-    setBusy(true);
+    setBusyAction(`decline:${inviteId}`);
     try {
       await declineAlcoveInvite(inviteId);
       await Promise.all([loadAlcoves(), loadNotifications()]);
@@ -117,14 +119,14 @@ export const AlcoveScreen: React.FC = () => {
     } catch (err: any) {
       addToast(err.message || 'Could not decline invitation', 'error');
     } finally {
-      setBusy(false);
+      setBusyAction(null);
     }
   };
 
   const handleJoinByCode = async (codeToJoin: string) => {
     const clean = codeToJoin.trim().toUpperCase();
     if (!clean) return;
-    setBusy(true);
+    setBusyAction('join');
     try {
       const res = await joinAlcove(clean);
       setJoinCode('');
@@ -134,13 +136,13 @@ export const AlcoveScreen: React.FC = () => {
     } catch (err: any) {
       addToast(err.message || 'Invalid Alcove invite code', 'error');
     } finally {
-      setBusy(false);
+      setBusyAction(null);
     }
   };
 
   const handleSendInvite = async (target: string) => {
     if (!primaryAlcove || !target.trim()) return;
-    setBusy(true);
+    setBusyAction(`invite:${target.trim()}`);
     try {
       const res = await inviteMemberToAlcove(primaryAlcove.id, target.trim());
       setInviteQuery('');
@@ -151,13 +153,13 @@ export const AlcoveScreen: React.FC = () => {
     } catch (err: any) {
       addToast(err.message || 'Failed to send invite', 'error');
     } finally {
-      setBusy(false);
+      setBusyAction(null);
     }
   };
 
   const handleRemoveMember = async (memberUserId: string, memberUsername: string) => {
     if (!primaryAlcove) return;
-    setBusy(true);
+    setBusyAction(`remove:${memberUserId}`);
     try {
       await removeAlcoveMember(primaryAlcove.id, memberUserId);
       await loadAlcoves();
@@ -165,13 +167,13 @@ export const AlcoveScreen: React.FC = () => {
     } catch (err: any) {
       addToast(err.message || 'Could not remove member', 'error');
     } finally {
-      setBusy(false);
+      setBusyAction(null);
     }
   };
 
   const handleRevokeInvite = async (inviteId: string) => {
     if (!primaryAlcove) return;
-    setBusy(true);
+    setBusyAction(`revoke:${inviteId}`);
     try {
       await revokeAlcoveInvite(primaryAlcove.id, inviteId);
       await loadAlcoves();
@@ -179,13 +181,13 @@ export const AlcoveScreen: React.FC = () => {
     } catch (err: any) {
       addToast(err.message || 'Could not revoke invitation', 'error');
     } finally {
-      setBusy(false);
+      setBusyAction(null);
     }
   };
 
   const handleToggleAutoShare = async () => {
     if (!primaryAlcove) return;
-    setBusy(true);
+    setBusyAction('autoshare');
     try {
       const nextVal = !primaryAlcove.my_auto_share;
       await updateAlcoveAutoShare(primaryAlcove.id, nextVal, true);
@@ -197,13 +199,13 @@ export const AlcoveScreen: React.FC = () => {
     } catch (err: any) {
       addToast(err.message || 'Could not update sharing preference', 'error');
     } finally {
-      setBusy(false);
+      setBusyAction(null);
     }
   };
 
   const handleLeave = async () => {
     if (!primaryAlcove) return;
-    setBusy(true);
+    setBusyAction('leave');
     try {
       await leaveAlcove(primaryAlcove.id);
       await loadAlcoves();
@@ -211,7 +213,7 @@ export const AlcoveScreen: React.FC = () => {
     } catch (err: any) {
       addToast(err.message || 'Could not leave Alcove', 'error');
     } finally {
-      setBusy(false);
+      setBusyAction(null);
     }
   };
 
@@ -463,8 +465,20 @@ export const AlcoveScreen: React.FC = () => {
                 disabled={!emailVerified || busy || !inviteQuery.trim()}
                 className="w-full px-4 py-2.5 rounded-button bg-accent hover:bg-accent-hover text-white text-xs font-medium min-h-[44px] cursor-pointer disabled:opacity-50 inline-flex items-center justify-center gap-1.5 transition-colors"
               >
-                {isExternalEmail ? <Mail size={14} /> : <UserPlus size={14} />}
-                <span>{isExternalEmail ? 'Email External Invite' : 'Send Invite'}</span>
+                {busyAction?.startsWith('invite:') ? (
+                  <InlineSpinner />
+                ) : isExternalEmail ? (
+                  <Mail size={14} />
+                ) : (
+                  <UserPlus size={14} />
+                )}
+                <span>
+                  {busyAction?.startsWith('invite:')
+                    ? 'Sending...'
+                    : isExternalEmail
+                    ? 'Email External Invite'
+                    : 'Send Invite'}
+                </span>
               </button>
             </form>
 
@@ -570,8 +584,8 @@ export const AlcoveScreen: React.FC = () => {
                 disabled={!emailVerified || busy || newAlcoveName.trim().length < 2}
                 className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-button bg-accent hover:bg-accent-hover text-white text-xs font-medium min-h-[44px] cursor-pointer disabled:opacity-50 transition-colors"
               >
-                <Plus size={15} />
-                <span>Create Alcove</span>
+                {busyAction === 'create' ? <InlineSpinner /> : <Plus size={15} />}
+                <span>{busyAction === 'create' ? 'Creating...' : 'Create Alcove'}</span>
               </button>
             </div>
           </form>

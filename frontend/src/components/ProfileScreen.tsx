@@ -30,6 +30,7 @@ import { useLibraryStore } from '../store/useLibraryStore';
 import { changePassword } from '../api/client';
 import { PageSkeletonLoader } from './PageSkeletonLoader';
 import { EmailVerificationModal } from './EmailVerificationModal';
+import { InlineSpinner } from './InlineSpinner';
 
 export const ProfileScreen: React.FC = () => {
   const {
@@ -742,9 +743,10 @@ export const ProfileScreen: React.FC = () => {
                   <button
                     type="submit"
                     disabled={passwordLoading}
-                    className="px-4 py-2 rounded-button bg-accent hover:bg-accent-hover text-white text-xs font-medium transition-colors cursor-pointer disabled:opacity-50 min-h-[40px]"
+                    className="px-4 py-2 rounded-button bg-accent hover:bg-accent-hover text-white text-xs font-medium transition-colors cursor-pointer disabled:opacity-50 min-h-[40px] inline-flex items-center gap-1.5"
                   >
-                    {passwordLoading ? 'Updating...' : 'Save Password'}
+                    {passwordLoading && <InlineSpinner />}
+                    <span>{passwordLoading ? 'Updating...' : 'Save Password'}</span>
                   </button>
                 </div>
               </form>
