@@ -266,14 +266,18 @@ export const BookDetailDrawer: React.FC = () => {
               aria-labelledby="drawer-title"
             >
               <div className="w-full h-full bg-canvas dark:bg-canvas-dark border-t border-x border-rule dark:border-rule-dark rounded-t-2xl sm:rounded-t-3xl shadow-[0_-16px_50px_rgba(0,0,0,0.35)] flex flex-col overflow-hidden">
-                {/* Clean Molat Header with Volume ID */}
+                {/* Clean Molat Header */}
                 <div className="flex items-center justify-between px-4 sm:px-6 py-3.5 border-b border-rule dark:border-rule-dark bg-surface/50 dark:bg-surface-dark/50 shrink-0">
-                  <div className="flex items-center gap-2.5">
-                    <div className="w-8 h-1 bg-ink-muted/30 rounded-full sm:hidden mr-1" />
-                    <span className="font-mono text-2xs uppercase tracking-wider text-accent dark:text-accent-dark font-medium px-2 py-0.5 rounded-md bg-accent/10 dark:bg-accent/20 border border-accent/20">
-                      {selectedBook.book_id}
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-8 h-1 bg-ink-muted/30 rounded-full sm:hidden mr-1 shrink-0" />
+                    <span className="text-3xs font-semibold uppercase tracking-[0.16em] text-warm dark:text-amber-400 shrink-0">
+                      ❧ Volume Ledger
                     </span>
-                    <span className="text-3xs text-ink-muted hidden sm:inline">Volume Details & Ledger</span>
+                    {(selectedBook.isbn_13 || selectedBook.isbn_10) && (
+                      <span className="font-mono text-3xs text-ink-muted px-2 py-0.5 rounded-md bg-canvas dark:bg-canvas-dark border border-rule/70 dark:border-rule-dark/70 truncate">
+                        ISBN {selectedBook.isbn_13 || selectedBook.isbn_10}
+                      </span>
+                    )}
                   </div>
                   <button
                     onClick={() => setSelectedBook(null)}
