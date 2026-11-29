@@ -43,3 +43,4 @@ yarn-error.log*
 
 .agents/
 graphify-out/
+frontend/tsconfig.app.tsbuildinfo
