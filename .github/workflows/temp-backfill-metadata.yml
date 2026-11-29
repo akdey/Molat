@@ -4,13 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       limit:
-        description: "Books to process per run (default 10)"
+        description: "Books to process per run (default 25)"
         type: string
         required: false
-        default: "10"
+        default: "25"
   schedule:
-    # Runs every 5 minutes in small batches of 10 to avoid Google Books 429 rate limits
-    - cron: "*/5 * * * *"
+    # Runs daily at 08:10 UTC (00:10 PST / 01:10 PDT — just after midnight Pacific quota reset)
+    - cron: "10 8 * * *"
 
 jobs:
   backfill:
@@ -33,4 +33,4 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           GOOGLE_BOOKS_API_KEY: ${{ secrets.GOOGLE_BOOKS_API_KEY }}
-        run: python -m scripts.backfill_page_count --limit ${{ github.event.inputs.limit || '10' }}
+        run: python -m scripts.backfill_page_count --limit ${{ github.event.inputs.limit || '25' }}
