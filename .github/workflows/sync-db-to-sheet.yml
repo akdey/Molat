@@ -1,0 +1,46 @@
+name: Sync DB to Google Sheet
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Preview diff without modifying Google Sheet"
+        type: boolean
+        required: false
+        default: false
+      username:
+        description: "Optional username override (defaults to SYNC_USERNAME secret/var)"
+        type: string
+        required: false
+        default: ""
+
+jobs:
+  sync-sheet:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: pip install -e .
+
+      - name: Run DB -> Google Sheet sync (4 core tables)
+        working-directory: backend
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          GOOGLE_SHEETS_BRIDGE_URL: ${{ secrets.GOOGLE_SHEETS_BRIDGE_URL }}
+          BRIDGE_TOKEN: ${{ secrets.BRIDGE_TOKEN }}
+          SYNC_USER_ID: ${{ secrets.SYNC_USER_ID }}
+          SYNC_USERNAME: ${{ github.event.inputs.username || secrets.SYNC_USERNAME || vars.SYNC_USERNAME }}
+        run: |
+          if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
+            python -m scripts.sync_db_to_sheet --dry-run
+          else
+            python -m scripts.sync_db_to_sheet
+          fi
