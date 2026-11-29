@@ -207,7 +207,15 @@ export const BarcodeScannerModal: React.FC = () => {
               setAuthors(info.authors.join(', '));
             }
             if (info.categories && info.categories.length > 0) {
-              setGenre(info.categories[0]);
+              const cleaned = Array.from(
+                new Set(
+                  (info.categories as string[])
+                    .flatMap((c) => c.split('/'))
+                    .map((s) => s.trim())
+                    .filter((s) => s && s.toLowerCase() !== 'general')
+                )
+              ).slice(0, 2);
+              if (cleaned.length > 0) setGenre(cleaned.join(', '));
             }
             if (info.publisher) {
               setPublisher(info.publisher);
@@ -327,7 +335,11 @@ export const BarcodeScannerModal: React.FC = () => {
               setAuthors((prev) => prev || item.authors.map((a: any) => a.name).join(', '));
             }
             if (item.subjects && item.subjects.length > 0) {
-              setGenre((prev) => prev || item.subjects[0].name);
+              const olGenres = (item.subjects as Array<{ name?: string }>)
+                .map((s) => (s.name || '').trim())
+                .filter(Boolean)
+                .slice(0, 2);
+              if (olGenres.length > 0) setGenre((prev) => prev || olGenres.join(', '));
             }
             if (item.publishers && item.publishers.length > 0) {
               setPublisher((prev) => prev || item.publishers[0].name);

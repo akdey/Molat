@@ -9,6 +9,7 @@ import {
   SlidersHorizontal,
   Wrench,
   Sparkles,
+  Tag,
   Users,
   X,
   RefreshCw,
@@ -53,6 +54,7 @@ export const ShelfScreen: React.FC<ShelfScreenProps> = ({ onSelectAlcoveBook }) 
     setSelectedBook,
     openQuickLog,
     triggerCoverEnrichment,
+    updateBookDetails,
     setScannerOpen,
     alcoveOverview,
     shelfScope,
@@ -63,7 +65,88 @@ export const ShelfScreen: React.FC<ShelfScreenProps> = ({ onSelectAlcoveBook }) 
   } = useLibraryStore();
 
   const [enrichingCovers, setEnrichingCovers] = useState(false);
+  const [enrichingGenres, setEnrichingGenres] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
+
+  const missingGenreBooks = useMemo(
+    () =>
+      books.filter(
+        (b) =>
+          (!b.genre || b.genre.trim() === '' || b.genre.trim().toLowerCase() === 'uncategorized') &&
+          (b.isbn_13 || b.isbn_10)
+      ),
+    [books]
+  );
+
+  const handleAutoFillGenres = async () => {
+    if (missingGenreBooks.length === 0) {
+      addToast('All ISBN-linked books already have genres.', 'info');
+      return;
+    }
+    setEnrichingGenres(true);
+    let updated = 0;
+    try {
+      for (const book of missingGenreBooks) {
+        const cleanIsbn = (book.isbn_13 || book.isbn_10 || '').replace(/[^0-9X]/gi, '');
+        if (!cleanIsbn) continue;
+        let resolved: string | null = null;
+        try {
+          const olRes = await fetch(
+            `https://openlibrary.org/api/books?bibkeys=ISBN:${cleanIsbn}&format=json&jscmd=data`
+          );
+          if (olRes.ok) {
+            const olData = await olRes.json();
+            const item = olData[`ISBN:${cleanIsbn}`];
+            if (item?.subjects?.length) {
+              const names = (item.subjects as Array<{ name?: string }>)
+                .map((s) => (s.name || '').trim())
+                .filter(Boolean)
+                .slice(0, 2);
+              if (names.length) resolved = names.join(', ');
+            }
+          }
+        } catch {
+          // ignore and try Google Books
+        }
+
+        if (!resolved) {
+          try {
+            const gbRes = await fetch(`https://www.googleapis.com/books/v1/volumes?q=isbn:${cleanIsbn}`);
+            if (gbRes.ok) {
+              const gbData = await gbRes.json();
+              const cats = gbData.items?.[0]?.volumeInfo?.categories as string[] | undefined;
+              if (cats?.length) {
+                const cleaned = Array.from(
+                  new Set(
+                    cats
+                      .flatMap((c) => c.split('/'))
+                      .map((s) => s.trim())
+                      .filter((s) => s && s.toLowerCase() !== 'general')
+                  )
+                ).slice(0, 2);
+                if (cleaned.length) resolved = cleaned.join(', ');
+              }
+            }
+          } catch {
+            // ignore
+          }
+        }
+
+        if (resolved) {
+          await updateBookDetails(book.book_id, { genre: resolved });
+          updated += 1;
+        }
+      }
+      addToast(
+        updated > 0
+          ? `Auto-tagged genres for ${updated} volume${updated === 1 ? '' : 's'}.`
+          : 'No additional genres found from ISBN sources.',
+        updated > 0 ? 'success' : 'info'
+      );
+    } finally {
+      setEnrichingGenres(false);
+    }
+  };
 
   const hasActiveFilters =
     statusFilter !== 'ALL' ||
@@ -168,22 +251,39 @@ export const ShelfScreen: React.FC<ShelfScreenProps> = ({ onSelectAlcoveBook }) 
               <Wrench className="text-accent dark:text-accent-dark h-5 w-5" />
               <h2 className="font-serif text-lg font-medium">Needs Attention (Audit)</h2>
             </div>
-            <button
-              type="button"
-              onClick={async () => {
-                setEnrichingCovers(true);
-                try {
-                  await triggerCoverEnrichment();
-                } finally {
-                  setEnrichingCovers(false);
-                }
-              }}
-              disabled={enrichingCovers}
-              className="flex items-center gap-1.5 px-3.5 py-2 rounded-button bg-accent hover:bg-accent-hover text-white text-xs font-medium min-h-[44px] cursor-pointer disabled:opacity-60 transition-all active:scale-[0.97] shadow-xs"
-            >
-              {enrichingCovers ? <InlineSpinner /> : <Sparkles size={14} />}
-              <span>{enrichingCovers ? 'Enriching Jackets...' : 'Enrich Missing Covers'}</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {missingGenreBooks.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleAutoFillGenres}
+                  disabled={enrichingGenres}
+                  className="flex items-center gap-1.5 px-3.5 py-2 rounded-button border border-rule dark:border-rule-dark bg-canvas dark:bg-canvas-dark hover:border-accent/60 text-ink dark:text-ink-dark text-xs font-medium min-h-[44px] cursor-pointer disabled:opacity-60 transition-all active:scale-[0.97]"
+                >
+                  {enrichingGenres ? <InlineSpinner /> : <Tag size={14} className="text-warm" />}
+                  <span>
+                    {enrichingGenres
+                      ? 'Tagging Genres...'
+                      : `Auto-Fill Genres (${missingGenreBooks.length})`}
+                  </span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={async () => {
+                  setEnrichingCovers(true);
+                  try {
+                    await triggerCoverEnrichment();
+                  } finally {
+                    setEnrichingCovers(false);
+                  }
+                }}
+                disabled={enrichingCovers}
+                className="flex items-center gap-1.5 px-3.5 py-2 rounded-button bg-accent hover:bg-accent-hover text-white text-xs font-medium min-h-[44px] cursor-pointer disabled:opacity-60 transition-all active:scale-[0.97] shadow-xs"
+              >
+                {enrichingCovers ? <InlineSpinner /> : <Sparkles size={14} />}
+                <span>{enrichingCovers ? 'Enriching Jackets...' : 'Enrich Missing Covers'}</span>
+              </button>
+            </div>
           </div>
           <p className="text-xs text-ink-secondary dark:text-ink-dark-secondary">
             Showing volumes requiring attention: missing cover art, damaged physical condition, or missing ISBN identification.
