@@ -15,10 +15,16 @@ import asyncio
 import logging
 import random
 import re
+import sys
+from pathlib import Path
 from typing import Any, Dict, Optional
 
 import httpx
 from sqlalchemy import or_, select
+
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
 
 from app.config import settings
 from app.core.database import db_manager
