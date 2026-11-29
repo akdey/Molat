@@ -23,6 +23,8 @@ export interface Book {
   rp?: number;             // Retail Price / MRP
   purchase_date?: string;  // YYYY-MM-DD
   rating?: number;         // 1 to 5
+  community_rating?: number;
+  community_rating_count?: number;
   notes?: string;
   alcove_id?: string | null;
   held_by_label?: string | null;

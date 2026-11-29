@@ -122,6 +122,8 @@ class DatabaseManager:
                         "ALTER TABLE books ADD COLUMN IF NOT EXISTS page_count INTEGER",
                         "ALTER TABLE books ADD COLUMN IF NOT EXISTS description TEXT",
                         "ALTER TABLE books ADD COLUMN IF NOT EXISTS preview_link TEXT",
+                        "ALTER TABLE books ADD COLUMN IF NOT EXISTS community_rating NUMERIC(3, 2)",
+                        "ALTER TABLE books ADD COLUMN IF NOT EXISTS community_rating_count INTEGER",
                         "ALTER TABLE reading_logs ADD COLUMN IF NOT EXISTS book_title VARCHAR(500)",
                         "ALTER TABLE reading_logs ALTER COLUMN book_id DROP NOT NULL",
                     ]

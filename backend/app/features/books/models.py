@@ -49,6 +49,8 @@ class BookBase(BaseModel):
     rp: Optional[float] = Field(None, ge=0.0)
     purchase_date: Optional[str] = None
     rating: Optional[int] = Field(None, ge=1, le=5)
+    community_rating: Optional[float] = Field(None, ge=0.0, le=5.0)
+    community_rating_count: Optional[int] = Field(None, ge=0)
     notes: Optional[str] = None
     alcove_id: Optional[str] = None
     held_by_label: Optional[str] = None
@@ -110,6 +112,8 @@ class BookUpdate(BaseModel):
     rp: Optional[float] = Field(None, ge=0.0)
     purchase_date: Optional[str] = None
     rating: Optional[int] = Field(None, ge=1, le=5)
+    community_rating: Optional[float] = Field(None, ge=0.0, le=5.0)
+    community_rating_count: Optional[int] = Field(None, ge=0)
     notes: Optional[str] = None
     alcove_id: Optional[str] = None
     held_by_label: Optional[str] = None

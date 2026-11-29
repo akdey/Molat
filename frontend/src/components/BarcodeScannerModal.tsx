@@ -60,6 +60,8 @@ export const BarcodeScannerModal: React.FC = () => {
   const [pageCount, setPageCount] = useState<number | undefined>(undefined);
   const [description, setDescription] = useState<string>('');
   const [previewLink, setPreviewLink] = useState<string>('');
+  const [communityRating, setCommunityRating] = useState<number | undefined>(undefined);
+  const [communityRatingCount, setCommunityRatingCount] = useState<number | undefined>(undefined);
   const [coverUrl, setCoverUrl] = useState('');
   const [purchasePrice, setPurchasePrice] = useState<number>(0);
   const [rp, setRp] = useState<number>(0);
@@ -220,6 +222,12 @@ export const BarcodeScannerModal: React.FC = () => {
             }
             if (typeof (info.previewLink || info.infoLink) === 'string') {
               setPreviewLink((info.previewLink || info.infoLink).replace('http://', 'https://'));
+            }
+            if (typeof info.averageRating === 'number' && info.averageRating > 0) {
+              setCommunityRating(info.averageRating);
+            }
+            if (typeof info.ratingsCount === 'number' && info.ratingsCount > 0) {
+              setCommunityRatingCount(info.ratingsCount);
             }
 
             // Extract industry identifiers (ISBN-10 & ISBN-13)
@@ -425,6 +433,8 @@ export const BarcodeScannerModal: React.FC = () => {
           page_count: pageCount || undefined,
           description: description.trim() || undefined,
           preview_link: previewLink.trim() || undefined,
+          community_rating: communityRating || undefined,
+          community_rating_count: communityRatingCount || undefined,
           cover_url: coverUrl.trim() || undefined,
           isbn_13: finalIsbn13,
           isbn_10: finalIsbn10,

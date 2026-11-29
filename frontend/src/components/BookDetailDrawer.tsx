@@ -781,6 +781,21 @@ export const BookDetailDrawer: React.FC = () => {
                             </span>
                           </div>
 
+                          {selectedBook.community_rating !== undefined && selectedBook.community_rating > 0 && (
+                            <div className="flex justify-between items-center pt-2">
+                              <span className="text-ink-muted">Reader Consensus</span>
+                              <span className="font-mono text-ink dark:text-ink-dark tabular-nums inline-flex items-center gap-1">
+                                <Star size={12} className="text-amber-500 fill-amber-500" />
+                                <span>{selectedBook.community_rating.toFixed(1)} / 5</span>
+                                {selectedBook.community_rating_count ? (
+                                  <span className="text-3xs text-ink-muted">
+                                    ({selectedBook.community_rating_count.toLocaleString()})
+                                  </span>
+                                ) : null}
+                              </span>
+                            </div>
+                          )}
+
                           {selectedBook.preview_link && (
                             <div className="flex justify-between items-center pt-2">
                               <span className="text-ink-muted">Edition Preview</span>

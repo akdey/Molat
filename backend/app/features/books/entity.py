@@ -30,6 +30,8 @@ class BookEntity(Base):
     rp: Mapped[Optional[float]] = mapped_column(Numeric(10, 2), nullable=True)
     purchase_date: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
     rating: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    community_rating: Mapped[Optional[float]] = mapped_column(Numeric(3, 2), nullable=True)
+    community_rating_count: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     alcove_id: Mapped[Optional[str]] = mapped_column(String(50), ForeignKey("alcoves.id", ondelete="SET NULL"), nullable=True, index=True)
     held_by_label: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
