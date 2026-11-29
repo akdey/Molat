@@ -150,9 +150,9 @@ class DatabaseManager:
                         pending_ddl.append("ALTER TABLE reading_logs ALTER COLUMN book_id DROP NOT NULL")
 
                     if pending_ddl:
-                        async with self.engine.begin() as ddl_conn:
-                            await ddl_conn.execute(text("SET LOCAL lock_timeout = '4s'"))
-                            for sql in pending_ddl:
+                        for sql in pending_ddl:
+                            async with self.engine.begin() as ddl_conn:
+                                await ddl_conn.execute(text("SET LOCAL lock_timeout = '10s'"))
                                 await ddl_conn.execute(text(sql))
                         logger.info("Applied %d pending column migration(s).", len(pending_ddl))
                 except Exception as mig_err:
