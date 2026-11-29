@@ -58,6 +58,8 @@ export const BarcodeScannerModal: React.FC = () => {
   const [publisher, setPublisher] = useState('');
   const [pubYear, setPubYear] = useState<number | undefined>(undefined);
   const [pageCount, setPageCount] = useState<number | undefined>(undefined);
+  const [description, setDescription] = useState<string>('');
+  const [previewLink, setPreviewLink] = useState<string>('');
   const [coverUrl, setCoverUrl] = useState('');
   const [purchasePrice, setPurchasePrice] = useState<number>(0);
   const [rp, setRp] = useState<number>(0);
@@ -212,6 +214,12 @@ export const BarcodeScannerModal: React.FC = () => {
             }
             if (typeof info.pageCount === 'number' && info.pageCount > 0) {
               setPageCount(info.pageCount);
+            }
+            if (typeof info.description === 'string' && info.description.trim()) {
+              setDescription(info.description.replace(/<[^>]*>/g, '').trim());
+            }
+            if (typeof (info.previewLink || info.infoLink) === 'string') {
+              setPreviewLink((info.previewLink || info.infoLink).replace('http://', 'https://'));
             }
 
             // Extract industry identifiers (ISBN-10 & ISBN-13)
@@ -415,6 +423,8 @@ export const BarcodeScannerModal: React.FC = () => {
           publisher: publisher.trim() || undefined,
           publication_year: pubYear || undefined,
           page_count: pageCount || undefined,
+          description: description.trim() || undefined,
+          preview_link: previewLink.trim() || undefined,
           cover_url: coverUrl.trim() || undefined,
           isbn_13: finalIsbn13,
           isbn_10: finalIsbn10,

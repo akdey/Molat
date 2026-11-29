@@ -36,6 +36,8 @@ class BookBase(BaseModel):
     publisher: Optional[str] = None
     publication_year: Optional[int] = Field(None, ge=1000, le=2100)
     page_count: Optional[int] = Field(None, ge=1, le=50000)
+    description: Optional[str] = None
+    preview_link: Optional[str] = None
     language: Optional[str] = "English"
     genre: Optional[str] = None
     genres: list[str] = Field(default_factory=list)
@@ -95,6 +97,8 @@ class BookUpdate(BaseModel):
     publisher: Optional[str] = None
     publication_year: Optional[int] = Field(None, ge=1000, le=2100)
     page_count: Optional[int] = Field(None, ge=1, le=50000)
+    description: Optional[str] = None
+    preview_link: Optional[str] = None
     language: Optional[str] = None
     genre: Optional[str] = None
     genres: Optional[list[str]] = None

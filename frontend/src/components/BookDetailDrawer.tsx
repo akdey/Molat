@@ -168,13 +168,18 @@ export const BookDetailDrawer: React.FC = () => {
       setErrorMsg(null);
       setExpandedSynopsis(false);
 
-      // 1. Dynamic fetch synopsis
-      setLoadingSynopsis(true);
-      const isbn = selectedBook.isbn_13 || selectedBook.isbn_10;
-      fetchDynamicSynopsis(isbn, selectedBook.title, selectedBook.authors)
-        .then((text) => setSynopsis(text))
-        .catch(() => setSynopsis(null))
-        .finally(() => setLoadingSynopsis(false));
+      // 1. Use persisted synopsis if available; otherwise fetch dynamically
+      if (selectedBook.description && selectedBook.description.trim().length > 0) {
+        setSynopsis(selectedBook.description);
+        setLoadingSynopsis(false);
+      } else {
+        setLoadingSynopsis(true);
+        const isbn = selectedBook.isbn_13 || selectedBook.isbn_10;
+        fetchDynamicSynopsis(isbn, selectedBook.title, selectedBook.authors)
+          .then((text) => setSynopsis(text))
+          .catch(() => setSynopsis(null))
+          .finally(() => setLoadingSynopsis(false));
+      }
 
       // 2. Load past reading sessions
       setLoadingLogs(true);
@@ -775,6 +780,20 @@ export const BookDetailDrawer: React.FC = () => {
                               {selectedBook.page_count ? `${selectedBook.page_count} pages` : '—'}
                             </span>
                           </div>
+
+                          {selectedBook.preview_link && (
+                            <div className="flex justify-between items-center pt-2">
+                              <span className="text-ink-muted">Edition Preview</span>
+                              <a
+                                href={selectedBook.preview_link}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-accent dark:text-accent-dark hover:underline font-medium"
+                              >
+                                Preview Edition &nearr;
+                              </a>
+                            </div>
+                          )}
 
                           <div className="flex justify-between items-center pt-2">
                             <span className="text-ink-muted">Language</span>
