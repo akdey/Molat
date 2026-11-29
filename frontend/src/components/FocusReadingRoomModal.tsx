@@ -72,6 +72,7 @@ const getInitialSession = (): StoredFocusSession | null => {
 export const FocusReadingRoomModal: React.FC = () => {
   const {
     books,
+    readingLogs,
     focusRoomOpen,
     focusRoomBook,
     closeFocusRoom,
@@ -136,6 +137,8 @@ export const FocusReadingRoomModal: React.FC = () => {
     const s = getInitialSession();
     return s?.startPage || 1;
   });
+  const [isEstimatedEnd, setIsEstimatedEnd] = useState(false);
+  const [estimatedPaceMpp, setEstimatedPaceMpp] = useState<number | null>(null);
   const [sessionNote, setSessionNote] = useState<string>('');
   const [finishFlowActive, setFinishFlowActive] = useState<boolean>(false);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
@@ -426,22 +429,59 @@ export const FocusReadingRoomModal: React.FC = () => {
     }
   };
 
+  const computeAvgMinsPerPage = (
+    bookLogs: Array<{ pages_read?: number; duration_minutes?: number }>,
+    allLogs: Array<{ pages_read?: number; duration_minutes?: number }>
+  ): number => {
+    const calc = (logs: Array<{ pages_read?: number; duration_minutes?: number }>) => {
+      let totalPages = 0;
+      let totalMins = 0;
+      for (const l of logs) {
+        if ((l.pages_read || 0) > 0 && (l.duration_minutes || 0) > 0) {
+          totalPages += l.pages_read || 0;
+          totalMins += l.duration_minutes || 0;
+        }
+      }
+      if (totalPages > 0 && totalMins > 0) {
+        return Math.min(10, Math.max(0.3, totalMins / totalPages));
+      }
+      return null;
+    };
+    return calc(bookLogs) ?? calc(allLogs) ?? 1.5;
+  };
+
+  const estimateEndFromStart = (baseStart: number, avgMpp: number): number => {
+    if (elapsedSeconds < 30) return baseStart;
+    const estPages = Math.max(1, Math.round((elapsedSeconds / 60) / avgMpp));
+    return baseStart + estPages - 1;
+  };
+
   // Open finish flow
   const handleOpenFinish = () => {
     // Automatically pause the timer while logging
     if (isRunning) {
       handleTogglePause();
     }
-    // Refresh and prepopulate startPage with latest bookmark + 1
+
+    const fallbackMpp = computeAvgMinsPerPage([], readingLogs);
+    setEndPage(estimateEndFromStart(startPage, fallbackMpp));
+    setIsEstimatedEnd(elapsedSeconds >= 30);
+    setEstimatedPaceMpp(fallbackMpp);
+
+    // Refresh and prepopulate startPage with latest bookmark + 1 and estimated endPage
     if (selectedBookId) {
       fetchReadingLogs(selectedBookId)
         .then((logs) => {
+          const bookMpp = computeAvgMinsPerPage(logs || [], readingLogs);
+          let nextStart = startPage;
           if (logs && logs.length > 0) {
             const maxEnd = Math.max(...logs.map((l) => l.end_page || 0));
-            const nextStart = maxEnd > 0 ? maxEnd + 1 : 1;
+            nextStart = maxEnd > 0 ? maxEnd + 1 : 1;
             setStartPage(nextStart);
-            setEndPage((prev) => (prev < nextStart ? nextStart : prev));
           }
+          setEndPage(estimateEndFromStart(nextStart, bookMpp));
+          setIsEstimatedEnd(elapsedSeconds >= 30);
+          setEstimatedPaceMpp(bookMpp);
         })
         .catch(() => {});
     }
@@ -849,15 +889,28 @@ export const FocusReadingRoomModal: React.FC = () => {
                       </div>
 
                       <div className="space-y-1">
-                        <label className="text-3xs uppercase tracking-wider text-ink-muted font-medium">
-                          Ended At Page
-                        </label>
+                        <div className="flex items-center justify-between gap-1">
+                          <label className="text-3xs uppercase tracking-wider text-ink-muted font-medium">
+                            Ended At Page
+                          </label>
+                          {isEstimatedEnd && estimatedPaceMpp && (
+                            <span
+                              className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-warm/10 text-warm dark:text-amber-400"
+                              title={`Estimated using your ${estimatedPaceMpp.toFixed(1)} min/page average`}
+                            >
+                              Est. (~{estimatedPaceMpp.toFixed(1)}m/p)
+                            </span>
+                          )}
+                        </div>
                         <input
                           type="number"
                           min={startPage}
                           autoFocus
                           value={endPage || ''}
-                          onChange={(e) => setEndPage(Math.max(1, parseInt(e.target.value) || 1))}
+                          onChange={(e) => {
+                            setIsEstimatedEnd(false);
+                            setEndPage(Math.max(1, parseInt(e.target.value) || 1));
+                          }}
                           className="w-full p-2.5 rounded-xl border border-accent bg-canvas dark:bg-canvas-dark text-ink dark:text-ink-dark font-mono text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-accent/20"
                           placeholder="Bookmark page"
                         />
@@ -875,14 +928,15 @@ export const FocusReadingRoomModal: React.FC = () => {
                       <button
                         key={inc}
                         type="button"
-                        onClick={() =>
+                        onClick={() => {
+                          setIsEstimatedEnd(false);
                           setEndPage((prev) => {
                             if (prev <= startPage) {
                               return startPage + inc - 1;
                             }
                             return prev + inc;
-                          })
-                        }
+                          });
+                        }}
                         className="px-2 py-1 rounded-lg bg-surface-raised dark:bg-surface-dark-raised border border-rule dark:border-rule-dark text-xs font-mono font-medium hover:border-accent hover:text-accent transition-colors cursor-pointer"
                       >
                         +{inc}
