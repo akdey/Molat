@@ -5,6 +5,7 @@ Usage:
 """
 import asyncio
 import logging
+import random
 from typing import Optional
 
 import httpx
@@ -19,21 +20,28 @@ logger = logging.getLogger("molat.backfill_page_count")
 
 
 async def _fetch_google_pages(client: httpx.AsyncClient, query: str) -> Optional[int]:
-    try:
-        res = await client.get(
-            "https://www.googleapis.com/books/v1/volumes",
-            params={"q": query, "maxResults": 1},
-        )
-        if res.status_code != 200:
+    for attempt in range(3):
+        try:
+            res = await client.get(
+                "https://www.googleapis.com/books/v1/volumes",
+                params={"q": query, "maxResults": 1},
+            )
+            if res.status_code == 429:
+                wait_s = random.uniform(3.0, 6.0) * (attempt + 1)
+                logger.warning("Google Books 429 rate limit; backing off %.1fs", wait_s)
+                await asyncio.sleep(wait_s)
+                continue
+            if res.status_code != 200:
+                return None
+            items = res.json().get("items") or []
+            if not items:
+                return None
+            pc = items[0].get("volumeInfo", {}).get("pageCount")
+            if isinstance(pc, int) and 1 <= pc <= 20000:
+                return pc
             return None
-        items = res.json().get("items") or []
-        if not items:
+        except Exception:
             return None
-        pc = items[0].get("volumeInfo", {}).get("pageCount")
-        if isinstance(pc, int) and 1 <= pc <= 20000:
-            return pc
-    except Exception:
-        return None
     return None
 
 
@@ -111,7 +119,7 @@ async def backfill() -> None:
                         book.page_count = pc
                         updated += 1
                         print(f"  + {book.title[:50]} -> {pc} pages")
-                    await asyncio.sleep(0.15)
+                    await asyncio.sleep(random.uniform(1.2, 2.8))
 
             await session.commit()
             print(f"Backfill complete: updated {updated} of {scanned} books.")
