@@ -1,4 +1,12 @@
-"""Backfill `page_count` for existing books using Google Books and Open Library APIs.
+"""Backfill missing ISBN metadata for existing books:
+  - page_count
+  - height_mm, thickness_mm
+  - description
+  - preview_link
+  - community_rating, community_rating_count
+
+Uses random intervals, a descriptive User-Agent, 403/429 backoff, and per-book commits
+so it never holds long locks on PostgreSQL.
 
 Usage:
   cd backend && .venv/bin/python -m scripts.backfill_page_count
@@ -6,29 +14,56 @@ Usage:
 import asyncio
 import logging
 import random
-from typing import Optional
+import re
+from typing import Any, Dict, Optional
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from app.config import settings
 from app.core.database import db_manager
 from app.features.books.entity import BookEntity
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
-logger = logging.getLogger("molat.backfill_page_count")
+logger = logging.getLogger("molat.backfill_metadata")
+
+HEADERS = {
+    "User-Agent": "MolatPersonalLibrary/2.0 (https://molat-akdey.vercel.app; personal-catalogue)",
+    "Accept": "application/json",
+}
 
 
-async def _fetch_google_pages(client: httpx.AsyncClient, query: str) -> Optional[int]:
+def _parse_dimension_mm(raw: Optional[str], min_mm: int, max_mm: int) -> Optional[int]:
+    if not raw or not isinstance(raw, str):
+        return None
+    m = re.search(r"(\d+(?:\.\d+)?)", raw)
+    if not m:
+        return None
+    val = float(m.group(1))
+    if val <= 0:
+        return None
+    mm = round(val * 10) if "cm" in raw.lower() else round(val)
+    return mm if min_mm <= mm <= max_mm else None
+
+
+def _clean_html(raw: Optional[str]) -> Optional[str]:
+    if not raw or not isinstance(raw, str):
+        return None
+    cleaned = re.sub(r"<[^>]+>", "", raw).strip()
+    return cleaned if len(cleaned) > 15 else None
+
+
+async def _fetch_google_info(client: httpx.AsyncClient, query: str) -> Optional[Dict[str, Any]]:
     for attempt in range(3):
         try:
             res = await client.get(
                 "https://www.googleapis.com/books/v1/volumes",
                 params={"q": query, "maxResults": 1},
+                headers=HEADERS,
             )
-            if res.status_code == 429:
-                wait_s = random.uniform(3.0, 6.0) * (attempt + 1)
-                logger.warning("Google Books 429 rate limit; backing off %.1fs", wait_s)
+            if res.status_code in (403, 429):
+                wait_s = random.uniform(4.0, 8.0) * (attempt + 1)
+                logger.warning("Google Books HTTP %s; backing off %.1fs", res.status_code, wait_s)
                 await asyncio.sleep(wait_s)
                 continue
             if res.status_code != 200:
@@ -36,55 +71,105 @@ async def _fetch_google_pages(client: httpx.AsyncClient, query: str) -> Optional
             items = res.json().get("items") or []
             if not items:
                 return None
-            pc = items[0].get("volumeInfo", {}).get("pageCount")
-            if isinstance(pc, int) and 1 <= pc <= 20000:
-                return pc
-            return None
+            return items[0].get("volumeInfo") or {}
         except Exception:
             return None
     return None
 
 
-async def _fetch_openlibrary_pages(client: httpx.AsyncClient, isbn: str) -> Optional[int]:
+async def _fetch_openlibrary_info(client: httpx.AsyncClient, isbn: str) -> Dict[str, Any]:
+    out: Dict[str, Any] = {}
     try:
         res = await client.get(
             "https://openlibrary.org/api/books",
             params={"bibkeys": f"ISBN:{isbn}", "format": "json", "jscmd": "data"},
+            headers=HEADERS,
         )
-        if res.status_code != 200:
-            return None
-        data = res.json().get(f"ISBN:{isbn}") or {}
-        pc = data.get("number_of_pages")
-        if isinstance(pc, int) and 1 <= pc <= 20000:
-            return pc
+        if res.status_code == 200:
+            data = res.json().get(f"ISBN:{isbn}") or {}
+            pc = data.get("number_of_pages")
+            if isinstance(pc, int) and 1 <= pc <= 20000:
+                out["page_count"] = pc
+            if isinstance(data.get("url"), str):
+                out["preview_link"] = data["url"]
+
+        isbn_res = await client.get(f"https://openlibrary.org/isbn/{isbn}.json", headers=HEADERS)
+        if isbn_res.status_code == 200:
+            isbn_data = isbn_res.json()
+            if "page_count" not in out and isinstance(isbn_data.get("number_of_pages"), int):
+                pc = isbn_data["number_of_pages"]
+                if 1 <= pc <= 20000:
+                    out["page_count"] = pc
+            works = isbn_data.get("works") or []
+            if works and works[0].get("key"):
+                w_res = await client.get(
+                    f"https://openlibrary.org{works[0]['key']}.json", headers=HEADERS
+                )
+                if w_res.status_code == 200:
+                    w_data = w_res.json()
+                    raw_desc = (
+                        w_data.get("description")
+                        if isinstance(w_data.get("description"), str)
+                        else (w_data.get("description") or {}).get("value")
+                    )
+                    cleaned = _clean_html(raw_desc)
+                    if cleaned:
+                        out["description"] = cleaned
     except Exception:
-        return None
-    return None
+        pass
+    return out
 
 
-async def resolve_page_count(client: httpx.AsyncClient, book: BookEntity) -> Optional[int]:
+async def resolve_metadata(client: httpx.AsyncClient, book: BookEntity) -> Dict[str, Any]:
+    merged: Dict[str, Any] = {}
+
+    def _merge_google(info: Optional[Dict[str, Any]]) -> None:
+        if not info:
+            return
+        pc = info.get("pageCount")
+        if "page_count" not in merged and isinstance(pc, int) and 1 <= pc <= 20000:
+            merged["page_count"] = pc
+        desc = _clean_html(info.get("description"))
+        if "description" not in merged and desc:
+            merged["description"] = desc
+        link = info.get("previewLink") or info.get("infoLink")
+        if "preview_link" not in merged and isinstance(link, str) and link.strip():
+            merged["preview_link"] = link.replace("http://", "https://").strip()
+        avg_r = info.get("averageRating")
+        if "community_rating" not in merged and isinstance(avg_r, (int, float)) and 0 < avg_r <= 5:
+            merged["community_rating"] = round(float(avg_r), 2)
+        cnt_r = info.get("ratingsCount")
+        if "community_rating_count" not in merged and isinstance(cnt_r, int) and cnt_r > 0:
+            merged["community_rating_count"] = cnt_r
+        dims = info.get("dimensions") or {}
+        if isinstance(dims, dict):
+            h = _parse_dimension_mm(dims.get("height"), 50, 600)
+            t = _parse_dimension_mm(dims.get("thickness"), 2, 200)
+            if "height_mm" not in merged and h:
+                merged["height_mm"] = h
+            if "thickness_mm" not in merged and t:
+                merged["thickness_mm"] = t
+
     for raw_isbn in (book.isbn_13, book.isbn_10):
         clean = (raw_isbn or "").replace("-", "").replace(" ", "").strip()
         if not clean:
             continue
-        pc = await _fetch_google_pages(client, f"isbn:{clean}")
-        if pc:
-            return pc
-        pc = await _fetch_openlibrary_pages(client, clean)
-        if pc:
-            return pc
+        _merge_google(await _fetch_google_info(client, f"isbn:{clean}"))
+        ol_info = await _fetch_openlibrary_info(client, clean)
+        for k, v in ol_info.items():
+            merged.setdefault(k, v)
+        if merged.get("page_count") and merged.get("description"):
+            break
 
-    if book.title:
+    if book.title and not (merged.get("page_count") and merged.get("description")):
         q = f'intitle:"{book.title.strip()}"'
         if book.authors:
             first_author = book.authors.split(",")[0].strip()
             if first_author:
                 q += f' inauthor:"{first_author}"'
-        pc = await _fetch_google_pages(client, q)
-        if pc:
-            return pc
+        _merge_google(await _fetch_google_info(client, q))
 
-    return None
+    return merged
 
 
 async def backfill() -> None:
@@ -97,32 +182,57 @@ async def backfill() -> None:
         print("Failed to initialize database.")
         return
 
-    updated = 0
-    scanned = 0
+    updated_books = 0
     try:
         async with session_factory() as session:
-            books = (
+            book_ids = (
                 await session.execute(
-                    select(BookEntity).where(BookEntity.page_count.is_(None))
+                    select(BookEntity.book_id).where(
+                        or_(
+                            BookEntity.page_count.is_(None),
+                            BookEntity.height_mm.is_(None),
+                            BookEntity.thickness_mm.is_(None),
+                            BookEntity.description.is_(None),
+                            BookEntity.preview_link.is_(None),
+                            BookEntity.community_rating.is_(None),
+                        )
+                    )
                 )
             ).scalars().all()
 
-            scanned = len(books)
-            print(f"Found {scanned} books missing page_count.")
-            if not books:
-                return
+        print(f"Found {len(book_ids)} books with missing metadata.")
+        if not book_ids:
+            return
 
-            async with httpx.AsyncClient(timeout=8.0) as client:
-                for book in books:
-                    pc = await resolve_page_count(client, book)
-                    if pc:
-                        book.page_count = pc
-                        updated += 1
-                        print(f"  + {book.title[:50]} -> {pc} pages")
-                    await asyncio.sleep(random.uniform(1.2, 2.8))
+        async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
+            for bid in book_ids:
+                async with session_factory() as session:
+                    book = await session.get(BookEntity, bid)
+                    if not book:
+                        continue
+                    meta = await resolve_metadata(client, book)
+                    changed: list[str] = []
+                    for field in (
+                        "page_count",
+                        "height_mm",
+                        "thickness_mm",
+                        "description",
+                        "preview_link",
+                        "community_rating",
+                        "community_rating_count",
+                    ):
+                        if getattr(book, field) is None and meta.get(field) is not None:
+                            setattr(book, field, meta[field])
+                            changed.append(field)
 
-            await session.commit()
-            print(f"Backfill complete: updated {updated} of {scanned} books.")
+                    if changed:
+                        await session.commit()
+                        updated_books += 1
+                        print(f"  + {book.title[:45]} -> {', '.join(changed)}")
+
+                await asyncio.sleep(random.uniform(1.8, 3.8))
+
+        print(f"Metadata backfill complete: updated {updated_books} of {len(book_ids)} books.")
     finally:
         await db_manager.close()
 
