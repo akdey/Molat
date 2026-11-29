@@ -453,7 +453,11 @@ export const FocusReadingRoomModal: React.FC = () => {
   const estimateEndFromStart = (baseStart: number, avgMpp: number): number => {
     if (elapsedSeconds < 30) return baseStart;
     const estPages = Math.max(1, Math.round((elapsedSeconds / 60) / avgMpp));
-    return baseStart + estPages - 1;
+    const rawEnd = baseStart + estPages - 1;
+    if (currentBook?.page_count && currentBook.page_count >= baseStart) {
+      return Math.min(currentBook.page_count, rawEnd);
+    }
+    return rawEnd;
   };
 
   // Open finish flow
@@ -918,6 +922,7 @@ export const FocusReadingRoomModal: React.FC = () => {
                     </div>
                     <p className="text-3xs text-ink-muted leading-tight">
                       Enter the last fully completed page (if you stopped mid-page, log the previous page).
+                      {currentBook?.page_count ? ` Total length: ${currentBook.page_count} pages.` : ''}
                     </p>
                   </div>
 

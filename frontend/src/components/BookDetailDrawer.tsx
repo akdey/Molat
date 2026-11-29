@@ -770,6 +770,13 @@ export const BookDetailDrawer: React.FC = () => {
                           </div>
 
                           <div className="flex justify-between items-center pt-2">
+                            <span className="text-ink-muted">Page Count</span>
+                            <span className="font-mono text-ink dark:text-ink-dark tabular-nums">
+                              {selectedBook.page_count ? `${selectedBook.page_count} pages` : '—'}
+                            </span>
+                          </div>
+
+                          <div className="flex justify-between items-center pt-2">
                             <span className="text-ink-muted">Language</span>
                             <span className="text-ink dark:text-ink-dark">
                               {selectedBook.language || 'English'}

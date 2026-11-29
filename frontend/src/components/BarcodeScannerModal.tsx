@@ -57,6 +57,7 @@ export const BarcodeScannerModal: React.FC = () => {
   const [genre, setGenre] = useState('');
   const [publisher, setPublisher] = useState('');
   const [pubYear, setPubYear] = useState<number | undefined>(undefined);
+  const [pageCount, setPageCount] = useState<number | undefined>(undefined);
   const [coverUrl, setCoverUrl] = useState('');
   const [purchasePrice, setPurchasePrice] = useState<number>(0);
   const [rp, setRp] = useState<number>(0);
@@ -209,6 +210,9 @@ export const BarcodeScannerModal: React.FC = () => {
               const yr = parseInt(info.publishedDate.substring(0, 4));
               if (!isNaN(yr)) setPubYear(yr);
             }
+            if (typeof info.pageCount === 'number' && info.pageCount > 0) {
+              setPageCount(info.pageCount);
+            }
 
             // Extract industry identifiers (ISBN-10 & ISBN-13)
             if (info.industryIdentifiers && Array.isArray(info.industryIdentifiers)) {
@@ -297,6 +301,9 @@ export const BarcodeScannerModal: React.FC = () => {
             }
             if (item.publishers && item.publishers.length > 0) {
               setPublisher((prev) => prev || item.publishers[0].name);
+            }
+            if (typeof item.number_of_pages === 'number' && item.number_of_pages > 0) {
+              setPageCount((prev) => prev || item.number_of_pages);
             }
             if (item.identifiers) {
               if (item.identifiers.isbn_10 && item.identifiers.isbn_10.length > 0) {
@@ -407,6 +414,7 @@ export const BarcodeScannerModal: React.FC = () => {
           genre: genre.trim() || undefined,
           publisher: publisher.trim() || undefined,
           publication_year: pubYear || undefined,
+          page_count: pageCount || undefined,
           cover_url: coverUrl.trim() || undefined,
           isbn_13: finalIsbn13,
           isbn_10: finalIsbn10,

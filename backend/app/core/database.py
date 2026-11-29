@@ -119,6 +119,7 @@ class DatabaseManager:
                         "ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified BOOLEAN NOT NULL DEFAULT TRUE",
                         "ALTER TABLE books ADD COLUMN IF NOT EXISTS alcove_id VARCHAR(50) REFERENCES alcoves(id) ON DELETE SET NULL",
                         "ALTER TABLE books ADD COLUMN IF NOT EXISTS held_by_label VARCHAR(100)",
+                        "ALTER TABLE books ADD COLUMN IF NOT EXISTS page_count INTEGER",
                         "ALTER TABLE reading_logs ADD COLUMN IF NOT EXISTS book_title VARCHAR(500)",
                         "ALTER TABLE reading_logs ALTER COLUMN book_id DROP NOT NULL",
                     ]

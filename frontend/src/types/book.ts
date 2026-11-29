@@ -10,6 +10,7 @@ export interface Book {
   isbn_13?: string;
   publisher?: string;
   publication_year?: number;
+  page_count?: number;
   language?: string;
   genre?: string;
   cover_url?: string;
@@ -184,6 +185,7 @@ export interface AlcoveBookItem {
   isbn_13?: string;
   publisher?: string;
   publication_year?: number;
+  page_count?: number;
   language?: string;
   genres: string[];
   cover_url?: string;

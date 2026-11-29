@@ -18,6 +18,7 @@ class BookEntity(Base):
     isbn_13: Mapped[Optional[str]] = mapped_column(String(50), nullable=True, index=True)
     publisher: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
     publication_year: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    page_count: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     language: Mapped[Optional[str]] = mapped_column(String(100), default="English")
     cover_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     reading_status: Mapped[str] = mapped_column(String(50), default="UNREAD", index=True)
