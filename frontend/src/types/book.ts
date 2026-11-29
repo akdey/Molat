@@ -11,6 +11,8 @@ export interface Book {
   publisher?: string;
   publication_year?: number;
   page_count?: number;
+  height_mm?: number;
+  thickness_mm?: number;
   description?: string;
   preview_link?: string;
   language?: string;
@@ -190,6 +192,8 @@ export interface AlcoveBookItem {
   publisher?: string;
   publication_year?: number;
   page_count?: number;
+  height_mm?: number;
+  thickness_mm?: number;
   description?: string;
   preview_link?: string;
   language?: string;

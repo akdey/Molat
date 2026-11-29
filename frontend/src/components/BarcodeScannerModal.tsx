@@ -62,6 +62,8 @@ export const BarcodeScannerModal: React.FC = () => {
   const [previewLink, setPreviewLink] = useState<string>('');
   const [communityRating, setCommunityRating] = useState<number | undefined>(undefined);
   const [communityRatingCount, setCommunityRatingCount] = useState<number | undefined>(undefined);
+  const [heightMm, setHeightMm] = useState<number | undefined>(undefined);
+  const [thicknessMm, setThicknessMm] = useState<number | undefined>(undefined);
   const [coverUrl, setCoverUrl] = useState('');
   const [purchasePrice, setPurchasePrice] = useState<number>(0);
   const [rp, setRp] = useState<number>(0);
@@ -228,6 +230,18 @@ export const BarcodeScannerModal: React.FC = () => {
             }
             if (typeof info.ratingsCount === 'number' && info.ratingsCount > 0) {
               setCommunityRatingCount(info.ratingsCount);
+            }
+            if (info.dimensions) {
+              const parseMm = (raw?: string): number | undefined => {
+                if (!raw || typeof raw !== 'string') return undefined;
+                const val = parseFloat(raw);
+                if (isNaN(val) || val <= 0) return undefined;
+                return raw.toLowerCase().includes('cm') ? Math.round(val * 10) : Math.round(val);
+              };
+              const h = parseMm(info.dimensions.height);
+              const t = parseMm(info.dimensions.thickness);
+              if (h && h >= 50 && h <= 600) setHeightMm(h);
+              if (t && t >= 2 && t <= 200) setThicknessMm(t);
             }
 
             // Extract industry identifiers (ISBN-10 & ISBN-13)
@@ -435,6 +449,8 @@ export const BarcodeScannerModal: React.FC = () => {
           preview_link: previewLink.trim() || undefined,
           community_rating: communityRating || undefined,
           community_rating_count: communityRatingCount || undefined,
+          height_mm: heightMm || undefined,
+          thickness_mm: thicknessMm || undefined,
           cover_url: coverUrl.trim() || undefined,
           isbn_13: finalIsbn13,
           isbn_10: finalIsbn10,

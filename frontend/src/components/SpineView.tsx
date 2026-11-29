@@ -92,10 +92,19 @@ function getSpineTheme(book: Book) {
   const hash = hashString(book.book_id + (book.title || ''));
   const palette = PALETTES[hash % PALETTES.length];
 
-  // Natural organic height variation across books (180px to 215px)
-  const height = 180 + (hash % 36);
+  // Use physical height_mm when known; otherwise organic height variation (180px to 215px)
+  const height = book.height_mm
+    ? Math.round(Math.min(230, Math.max(170, book.height_mm * 0.9)))
+    : 180 + (hash % 36);
 
-  return { palette, height };
+  // Use thickness_mm or page_count for proportional spine width (28px to 56px)
+  const thicknessFactor = book.thickness_mm
+    ? Math.min(56, Math.max(28, Math.round(book.thickness_mm * 1.15)))
+    : book.page_count
+    ? Math.min(56, Math.max(28, Math.round(24 + book.page_count * 0.045)))
+    : 40;
+
+  return { palette, height, thicknessFactor };
 }
 
 export const SpineView: React.FC<SpineViewProps> = ({ books }) => {
@@ -270,7 +279,7 @@ export const SpineView: React.FC<SpineViewProps> = ({ books }) => {
                     } px-1 sm:px-2 pt-6 pb-0.5 gap-1 sm:gap-1.5 overflow-hidden`}
                   >
                     {shelf.books.map((book, idx) => {
-                      const { palette, height } = getSpineTheme(book);
+                      const { palette, height, thicknessFactor } = getSpineTheme(book);
                       const isPulled = pulledBookId === book.book_id;
                       const isCompleted = book.reading_status === 'COMPLETED';
                       const isReading = book.reading_status === 'READING';
@@ -307,11 +316,13 @@ export const SpineView: React.FC<SpineViewProps> = ({ books }) => {
                           transition={{ type: 'spring', damping: 24, stiffness: 360 }}
                           className={`group relative ${
                             isRemainder
-                              ? 'flex-none w-[36px] sm:w-[44px]'
+                              ? 'flex-none'
                               : 'flex-1 min-w-[24px] max-w-[64px]'
                           } flex flex-col justify-between rounded-t-xs select-none cursor-pointer text-left overflow-hidden transition-shadow`}
                           style={{
                             height: `${height}px`,
+                            width: isRemainder ? `${thicknessFactor}px` : undefined,
+                            flexGrow: isRemainder ? undefined : Math.max(1, Math.round(thicknessFactor / 16)),
                             backgroundColor: palette.bg,
                             color: palette.text,
                             transformOrigin: 'bottom left',
