@@ -112,25 +112,51 @@ class DatabaseManager:
 
             async with self.engine.begin() as conn:
                 await conn.run_sync(Base.metadata.create_all)
-                # Idempotent column migrations for existing PostgreSQL deployments
-                if "postgresql" in clean_url:
-                    from sqlalchemy import text
-                    migration_statements = [
-                        "ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified BOOLEAN NOT NULL DEFAULT TRUE",
-                        "ALTER TABLE books ADD COLUMN IF NOT EXISTS alcove_id VARCHAR(50) REFERENCES alcoves(id) ON DELETE SET NULL",
-                        "ALTER TABLE books ADD COLUMN IF NOT EXISTS held_by_label VARCHAR(100)",
-                        "ALTER TABLE books ADD COLUMN IF NOT EXISTS page_count INTEGER",
-                        "ALTER TABLE books ADD COLUMN IF NOT EXISTS description TEXT",
-                        "ALTER TABLE books ADD COLUMN IF NOT EXISTS preview_link TEXT",
-                        "ALTER TABLE books ADD COLUMN IF NOT EXISTS community_rating NUMERIC(3, 2)",
-                        "ALTER TABLE books ADD COLUMN IF NOT EXISTS community_rating_count INTEGER",
-                        "ALTER TABLE books ADD COLUMN IF NOT EXISTS height_mm INTEGER",
-                        "ALTER TABLE books ADD COLUMN IF NOT EXISTS thickness_mm INTEGER",
-                        "ALTER TABLE reading_logs ADD COLUMN IF NOT EXISTS book_title VARCHAR(500)",
-                        "ALTER TABLE reading_logs ALTER COLUMN book_id DROP NOT NULL",
+
+            # Fast, lock-free schema check: only run ALTER TABLE if columns are actually missing
+            if "postgresql" in clean_url:
+                from sqlalchemy import text
+                try:
+                    async with self.engine.connect() as conn:
+                        rows = (
+                            await conn.execute(
+                                text(
+                                    "SELECT table_name, column_name, is_nullable "
+                                    "FROM information_schema.columns "
+                                    "WHERE table_schema = 'public' "
+                                    "AND table_name IN ('users', 'books', 'reading_logs')"
+                                )
+                            )
+                        ).fetchall()
+
+                    existing_cols = {(r[0], r[1]): r[2] for r in rows}
+                    column_migrations = [
+                        ("users", "email_verified", "ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified BOOLEAN NOT NULL DEFAULT TRUE"),
+                        ("books", "alcove_id", "ALTER TABLE books ADD COLUMN IF NOT EXISTS alcove_id VARCHAR(50) REFERENCES alcoves(id) ON DELETE SET NULL"),
+                        ("books", "held_by_label", "ALTER TABLE books ADD COLUMN IF NOT EXISTS held_by_label VARCHAR(100)"),
+                        ("books", "page_count", "ALTER TABLE books ADD COLUMN IF NOT EXISTS page_count INTEGER"),
+                        ("books", "description", "ALTER TABLE books ADD COLUMN IF NOT EXISTS description TEXT"),
+                        ("books", "preview_link", "ALTER TABLE books ADD COLUMN IF NOT EXISTS preview_link TEXT"),
+                        ("books", "community_rating", "ALTER TABLE books ADD COLUMN IF NOT EXISTS community_rating NUMERIC(3, 2)"),
+                        ("books", "community_rating_count", "ALTER TABLE books ADD COLUMN IF NOT EXISTS community_rating_count INTEGER"),
+                        ("books", "height_mm", "ALTER TABLE books ADD COLUMN IF NOT EXISTS height_mm INTEGER"),
+                        ("books", "thickness_mm", "ALTER TABLE books ADD COLUMN IF NOT EXISTS thickness_mm INTEGER"),
+                        ("reading_logs", "book_title", "ALTER TABLE reading_logs ADD COLUMN IF NOT EXISTS book_title VARCHAR(500)"),
                     ]
-                    for sql in migration_statements:
-                        await conn.execute(text(sql))
+                    pending_ddl = [
+                        sql for tbl, col, sql in column_migrations if (tbl, col) not in existing_cols
+                    ]
+                    if existing_cols.get(("reading_logs", "book_id")) == "NO":
+                        pending_ddl.append("ALTER TABLE reading_logs ALTER COLUMN book_id DROP NOT NULL")
+
+                    if pending_ddl:
+                        async with self.engine.begin() as ddl_conn:
+                            await ddl_conn.execute(text("SET LOCAL lock_timeout = '4s'"))
+                            for sql in pending_ddl:
+                                await ddl_conn.execute(text(sql))
+                        logger.info("Applied %d pending column migration(s).", len(pending_ddl))
+                except Exception as mig_err:
+                    logger.warning("Non-fatal schema migration check/apply warning: %s", mig_err)
 
             logger.info("SQLAlchemy 2.0 AsyncEngine and slice entities initialized successfully.")
             return self.session_factory
