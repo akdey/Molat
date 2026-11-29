@@ -715,6 +715,26 @@ export const BarcodeScannerModal: React.FC = () => {
                   className="w-full px-2.5 py-1.5 rounded-lg border border-rule dark:border-rule-dark bg-surface dark:bg-surface-dark text-xs focus:outline-none focus:border-accent"
                 />
               </div>
+              <div className="space-y-1">
+                <label className="text-3xs uppercase tracking-wider font-medium text-ink-muted flex items-center justify-between">
+                  <span>Page Count</span>
+                  {pageCount && pageCount > 0 && (
+                    <span className="text-emerald-600 dark:text-emerald-400 font-normal">auto-filled</span>
+                  )}
+                </label>
+                <input
+                  type="number"
+                  min="1"
+                  max="50000"
+                  value={pageCount ?? ''}
+                  onChange={(e) => {
+                    const v = parseInt(e.target.value, 10);
+                    setPageCount(Number.isNaN(v) || v <= 0 ? undefined : v);
+                  }}
+                  placeholder="e.g. 320"
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-rule dark:border-rule-dark bg-surface dark:bg-surface-dark text-xs font-mono focus:outline-none focus:border-accent"
+                />
+              </div>
             </div>
 
             <div className="grid grid-cols-2 gap-2 font-mono">

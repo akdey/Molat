@@ -142,6 +142,7 @@ export const BookDetailDrawer: React.FC = () => {
   const [condition, setCondition] = useState<BookCondition>('Good');
   const [location, setLocation] = useState<string>('Home Shelf');
   const [notes, setNotes] = useState<string>('');
+  const [pageCountInput, setPageCountInput] = useState<string>('');
   const [isEditing, setIsEditing] = useState<boolean>(false);
 
   const [synopsis, setSynopsis] = useState<string | null>(null);
@@ -163,6 +164,7 @@ export const BookDetailDrawer: React.FC = () => {
       setCondition(selectedBook.condition);
       setLocation(selectedBook.location || 'Home Shelf');
       setNotes(selectedBook.notes || '');
+      setPageCountInput(selectedBook.page_count ? String(selectedBook.page_count) : '');
       setIsEditing(false);
       setSaveSuccess(false);
       setErrorMsg(null);
@@ -216,6 +218,7 @@ export const BookDetailDrawer: React.FC = () => {
     setCondition(selectedBook.condition);
     setLocation(selectedBook.location || 'Home Shelf');
     setNotes(selectedBook.notes || '');
+    setPageCountInput(selectedBook.page_count ? String(selectedBook.page_count) : '');
     setIsEditing(false);
   };
 
@@ -223,12 +226,14 @@ export const BookDetailDrawer: React.FC = () => {
     if (!selectedBook) return;
     setSaving(true);
     setErrorMsg(null);
+    const parsedPages = parseInt(pageCountInput.trim(), 10);
     try {
       await updateBookDetails(selectedBook.book_id, {
         reading_status: status,
         condition,
         location: location.trim() || undefined,
         notes: notes.trim() || undefined,
+        page_count: !Number.isNaN(parsedPages) && parsedPages > 0 ? parsedPages : undefined,
       });
       setSaveSuccess(true);
       setIsEditing(false);
@@ -693,20 +698,37 @@ export const BookDetailDrawer: React.FC = () => {
                               </div>
                             </div>
 
-                            <div className="space-y-1">
-                              <label className="text-3xs uppercase tracking-wider font-medium text-ink-muted">
-                                Physical Condition
-                              </label>
-                              <select
-                                value={condition}
-                                onChange={(e) => setCondition(e.target.value as BookCondition)}
-                                className="w-full px-2.5 py-1.5 rounded-lg border border-rule dark:border-rule-dark bg-surface-raised dark:bg-surface-dark-raised text-xs text-ink dark:text-ink-dark focus:outline-none focus:border-accent"
-                              >
-                                <option value="New">New</option>
-                                <option value="Good">Good</option>
-                                <option value="Fair">Fair</option>
-                                <option value="Damaged">Damaged</option>
-                              </select>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                              <div className="space-y-1">
+                                <label className="text-3xs uppercase tracking-wider font-medium text-ink-muted">
+                                  Physical Condition
+                                </label>
+                                <select
+                                  value={condition}
+                                  onChange={(e) => setCondition(e.target.value as BookCondition)}
+                                  className="w-full px-2.5 py-1.5 rounded-lg border border-rule dark:border-rule-dark bg-surface-raised dark:bg-surface-dark-raised text-xs text-ink dark:text-ink-dark focus:outline-none focus:border-accent"
+                                >
+                                  <option value="New">New</option>
+                                  <option value="Good">Good</option>
+                                  <option value="Fair">Fair</option>
+                                  <option value="Damaged">Damaged</option>
+                                </select>
+                              </div>
+
+                              <div className="space-y-1">
+                                <label className="text-3xs uppercase tracking-wider font-medium text-ink-muted">
+                                  Page Count
+                                </label>
+                                <input
+                                  type="number"
+                                  min="1"
+                                  max="50000"
+                                  value={pageCountInput}
+                                  onChange={(e) => setPageCountInput(e.target.value)}
+                                  placeholder="e.g. 320"
+                                  className="w-full px-2.5 py-1.5 rounded-lg border border-rule dark:border-rule-dark bg-surface-raised dark:bg-surface-dark-raised text-xs font-mono text-ink dark:text-ink-dark focus:outline-none focus:border-accent"
+                                />
+                              </div>
                             </div>
 
                             <div className="space-y-1">
