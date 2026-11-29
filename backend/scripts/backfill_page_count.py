@@ -11,8 +11,10 @@ so it never holds long locks on PostgreSQL.
 Usage:
   cd backend && .venv/bin/python -m scripts.backfill_page_count
 """
+import argparse
 import asyncio
 import logging
+import os
 import random
 import re
 import sys
@@ -60,11 +62,15 @@ def _clean_html(raw: Optional[str]) -> Optional[str]:
 
 
 async def _fetch_google_info(client: httpx.AsyncClient, query: str) -> Optional[Dict[str, Any]]:
+    api_key = os.getenv("GOOGLE_BOOKS_API_KEY", "").strip()
     for attempt in range(3):
         try:
+            params: Dict[str, Any] = {"q": query, "maxResults": 1}
+            if api_key:
+                params["key"] = api_key
             res = await client.get(
                 "https://www.googleapis.com/books/v1/volumes",
-                params={"q": query, "maxResults": 1},
+                params=params,
                 headers=HEADERS,
             )
             if res.status_code in (403, 429):
@@ -178,7 +184,7 @@ async def resolve_metadata(client: httpx.AsyncClient, book: BookEntity) -> Dict[
     return merged
 
 
-async def backfill() -> None:
+async def backfill(limit: int = 0) -> None:
     if not settings.DATABASE_URL:
         print("DATABASE_URL is not configured.")
         return
@@ -191,22 +197,21 @@ async def backfill() -> None:
     updated_books = 0
     try:
         async with session_factory() as session:
-            book_ids = (
-                await session.execute(
-                    select(BookEntity.book_id).where(
-                        or_(
-                            BookEntity.page_count.is_(None),
-                            BookEntity.height_mm.is_(None),
-                            BookEntity.thickness_mm.is_(None),
-                            BookEntity.description.is_(None),
-                            BookEntity.preview_link.is_(None),
-                            BookEntity.community_rating.is_(None),
-                        )
-                    )
+            stmt = select(BookEntity.book_id).where(
+                or_(
+                    BookEntity.page_count.is_(None),
+                    BookEntity.height_mm.is_(None),
+                    BookEntity.thickness_mm.is_(None),
+                    BookEntity.description.is_(None),
+                    BookEntity.preview_link.is_(None),
+                    BookEntity.community_rating.is_(None),
                 )
-            ).scalars().all()
+            )
+            if limit > 0:
+                stmt = stmt.limit(limit)
+            book_ids = (await session.execute(stmt)).scalars().all()
 
-        print(f"Found {len(book_ids)} books with missing metadata.")
+        print(f"Found {len(book_ids)} books to process (limit={limit or 'all'}).")
         if not book_ids:
             return
 
@@ -236,7 +241,7 @@ async def backfill() -> None:
                         updated_books += 1
                         print(f"  + {book.title[:45]} -> {', '.join(changed)}")
 
-                await asyncio.sleep(random.uniform(1.8, 3.8))
+                await asyncio.sleep(random.uniform(3.0, 6.0))
 
         print(f"Metadata backfill complete: updated {updated_books} of {len(book_ids)} books.")
     finally:
@@ -244,4 +249,7 @@ async def backfill() -> None:
 
 
 if __name__ == "__main__":
-    asyncio.run(backfill())
+    parser = argparse.ArgumentParser(description="Backfill missing ISBN metadata.")
+    parser.add_argument("--limit", type=int, default=0, help="Max books per run (0 = all)")
+    args = parser.parse_args()
+    asyncio.run(backfill(limit=args.limit))

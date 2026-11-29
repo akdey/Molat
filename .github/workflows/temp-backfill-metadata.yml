@@ -1,0 +1,36 @@
+name: Temp Metadata Backfill (Remove after completion)
+
+on:
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: "Books to process per run (default 10)"
+        type: string
+        required: false
+        default: "10"
+  schedule:
+    # Runs every 5 minutes in small batches of 10 to avoid Google Books 429 rate limits
+    - cron: "*/5 * * * *"
+
+jobs:
+  backfill:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: pip install -e .
+
+      - name: Run batch metadata backfill
+        working-directory: backend
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          GOOGLE_BOOKS_API_KEY: ${{ secrets.GOOGLE_BOOKS_API_KEY }}
+        run: python -m scripts.backfill_page_count --limit ${{ github.event.inputs.limit || '10' }}
