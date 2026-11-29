@@ -80,22 +80,22 @@ function getIntensityLabel(intensity: number, isFrozen?: boolean): string {
   }
 }
 
-// GitHub canonical green scale + Ice-Blue Freeze style
+// Theme-aware archival reading intensity scale + Ice-Blue Freeze style
 export function getIntensityClass(intensity: number, isFrozen?: boolean): string {
   if (isFrozen) {
-    return 'bg-sky-300 dark:bg-sky-600 border border-sky-400 dark:border-sky-400 shadow-[0_0_6px_rgba(56,189,248,0.45)]';
+    return 'bg-sky-200 dark:bg-sky-700/80 border border-sky-400/70 dark:border-sky-400/70 shadow-[0_0_6px_rgba(56,189,248,0.35)]';
   }
   switch (intensity) {
     case 1:
-      return 'bg-[#9be9a8] dark:bg-[#0e4429] border border-[#7bc96f]/40 dark:border-[#006d32]/30';
+      return 'bg-[#D1E7D3] dark:bg-[#143D28] border border-[#A3CFA8]/60 dark:border-[#1E5C3B]/70';
     case 2:
-      return 'bg-[#40c463] dark:bg-[#006d32] border border-[#30a14e]/40 dark:border-[#26a641]/30';
+      return 'bg-[#74C686] dark:bg-[#1B6E42] border border-[#52B066]/50 dark:border-[#248A53]/60';
     case 3:
-      return 'bg-[#30a14e] dark:bg-[#26a641] border border-[#216e39]/40 dark:border-[#39d353]/30';
+      return 'bg-[#2E9E52] dark:bg-[#26A65B] border border-[#227D3F]/50 dark:border-[#34C771]/50';
     case 4:
-      return 'bg-[#216e39] dark:bg-[#39d353] border border-[#1b5e20]/40 dark:border-[#56d364]/40';
+      return 'bg-[#15803D] dark:bg-[#4ADE80] border border-[#116330]/60 dark:border-[#86EFAC]/60';
     default:
-      return 'bg-[#ebedf0] dark:bg-[#161b22] border border-black/5 dark:border-[#21262d]/70';
+      return 'bg-[#EAE4D8] dark:bg-[#22252A] border border-rule/80 dark:border-rule-dark/80';
   }
 }
 
@@ -420,7 +420,7 @@ export const HeatmapScreen: React.FC = () => {
       </div>
 
       {/* Main Heatmap Card */}
-      <div className="p-4 sm:p-5 rounded-2xl border border-rule dark:border-rule-dark bg-surface dark:bg-[#0d1117] shadow-sm space-y-4 transition-colors">
+      <div className="p-4 sm:p-5 rounded-card border border-rule dark:border-rule-dark bg-surface dark:bg-surface-dark shadow-2xs space-y-4 transition-colors">
         {/* Card Header: Stats + Clean Non-Scrolling Selectors */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
