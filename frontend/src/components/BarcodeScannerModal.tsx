@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode';
-import { X, Camera, Check, AlertTriangle, BookOpen, RefreshCw, Search, Sparkles } from 'lucide-react';
+import { X, Camera, Check, AlertTriangle, BookOpen, RefreshCw, Search, Sparkles, Flashlight, ZoomIn, Image as ImageIcon } from 'lucide-react';
 import { useLibraryStore } from '../store/useLibraryStore';
 import { createBook } from '../api/client';
 import type { BookCondition, ReadingStatus } from '../types/book';
@@ -32,6 +32,40 @@ function deriveIsbn13(isbn10: string): string | null {
   return core + cd.toString();
 }
 
+function isValidIsbn13(code: string): boolean {
+  if (!/^(978|979)\d{10}$/.test(code)) return false;
+  let sum = 0;
+  for (let i = 0; i < 12; i++) {
+    sum += parseInt(code[i], 10) * (i % 2 === 0 ? 1 : 3);
+  }
+  const check = (10 - (sum % 10)) % 10;
+  return check === parseInt(code[12], 10);
+}
+
+function isValidIsbn10(code: string): boolean {
+  if (!/^\d{9}[\dX]$/i.test(code)) return false;
+  let sum = 0;
+  for (let i = 0; i < 9; i++) {
+    sum += parseInt(code[i], 10) * (10 - i);
+  }
+  const last = code[9].toUpperCase() === 'X' ? 10 : parseInt(code[9], 10);
+  sum += last;
+  return sum % 11 === 0;
+}
+
+/** Extract and validate an ISBN-13 or ISBN-10 from raw scanner output (including EAN-13+5). */
+function extractValidIsbn(raw: string): string | null {
+  const clean = raw.replace(/[^0-9X]/gi, '').trim().toUpperCase();
+  // Handle EAN-13 with 5-digit price add-on (18 digits) or 2-digit add-on (15 digits)
+  if ((clean.length === 18 || clean.length === 15) && (clean.startsWith('978') || clean.startsWith('979'))) {
+    const candidate = clean.slice(0, 13);
+    if (isValidIsbn13(candidate)) return candidate;
+  }
+  if (clean.length === 13 && isValidIsbn13(clean)) return clean;
+  if (clean.length === 10 && isValidIsbn10(clean)) return clean;
+  return null;
+}
+
 export const BarcodeScannerModal: React.FC = () => {
   const {
     scannerOpen,
@@ -49,7 +83,12 @@ export const BarcodeScannerModal: React.FC = () => {
   const [duplicateBook, setDuplicateBook] = useState<any>(null);
   const [cameraActive, setCameraActive] = useState<boolean>(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
+  const [torchSupported, setTorchSupported] = useState<boolean>(false);
+  const [torchOn, setTorchOn] = useState<boolean>(false);
+  const [zoomRange, setZoomRange] = useState<{ min: number; max: number } | null>(null);
+  const [zoomLevel, setZoomLevel] = useState<number>(1);
   const [lookingUp, setLookingUp] = useState<boolean>(false);
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
   
   // Review before save form fields
   const [title, setTitle] = useState('');
@@ -84,7 +123,17 @@ export const BarcodeScannerModal: React.FC = () => {
     }
   }, [scannerOpen]);
 
+  const getActiveVideoTrack = (): MediaStreamTrack | null => {
+    const videoEl = document.querySelector('#barcode-scanner-video video') as HTMLVideoElement | null;
+    const stream = videoEl?.srcObject as MediaStream | null;
+    return stream?.getVideoTracks()?.[0] ?? null;
+  };
+
   const stopCamera = async () => {
+    setTorchOn(false);
+    setTorchSupported(false);
+    setZoomRange(null);
+    setZoomLevel(1);
     if (qrCodeScannerRef.current) {
       try {
         if (qrCodeScannerRef.current.isScanning) {
@@ -96,6 +145,33 @@ export const BarcodeScannerModal: React.FC = () => {
       } finally {
         qrCodeScannerRef.current = null;
       }
+    }
+  };
+
+  const toggleTorch = async () => {
+    const track = getActiveVideoTrack();
+    if (!track) return;
+    const next = !torchOn;
+    try {
+      await track.applyConstraints({ advanced: [{ torch: next } as any] });
+      setTorchOn(next);
+    } catch (err) {
+      console.warn('Torch toggle not supported:', err);
+    }
+  };
+
+  const cycleZoom = async () => {
+    const track = getActiveVideoTrack();
+    if (!track || !zoomRange) return;
+    const candidates = [1, 1.5, 2].filter((z) => z >= zoomRange.min && z <= zoomRange.max);
+    if (candidates.length <= 1) return;
+    const idx = candidates.findIndex((z) => Math.abs(z - zoomLevel) < 0.1);
+    const nextZoom = candidates[(idx + 1) % candidates.length];
+    try {
+      await track.applyConstraints({ advanced: [{ zoom: nextZoom } as any] });
+      setZoomLevel(nextZoom);
+    } catch (err) {
+      console.warn('Zoom not supported:', err);
     }
   };
 
@@ -111,10 +187,8 @@ export const BarcodeScannerModal: React.FC = () => {
         const html5QrCode = new Html5Qrcode('barcode-scanner-video', {
           formatsToSupport: [
             Html5QrcodeSupportedFormats.EAN_13,
-            Html5QrcodeSupportedFormats.EAN_8,
-            Html5QrcodeSupportedFormats.CODE_128,
             Html5QrcodeSupportedFormats.UPC_A,
-            Html5QrcodeSupportedFormats.UPC_E,
+            Html5QrcodeSupportedFormats.CODE_128,
           ],
           verbose: false,
           experimentalFeatures: {
@@ -127,41 +201,89 @@ export const BarcodeScannerModal: React.FC = () => {
         await html5QrCode.start(
           { facingMode: 'environment' },
           {
-            fps: 20,
-            qrbox: (viewfinderWidth, viewfinderHeight) => {
-              const width = Math.floor(Math.min(viewfinderWidth * 0.9, 320));
-              const height = Math.floor(Math.min(viewfinderHeight * 0.55, 170));
-              return { width, height };
-            },
+            fps: 15,
+            // Scan the full video frame so object-cover / ROI cropping never clips quiet zones
             videoConstraints: {
               facingMode: { ideal: 'environment' },
-              width: { min: 640, ideal: 1920 },
-              height: { min: 480, ideal: 1080 },
-              advanced: [{ focusMode: 'continuous' } as any],
+              width: { min: 640, ideal: 1280 },
+              height: { min: 480, ideal: 720 },
             },
           },
           (decodedText) => {
-            // Haptic feedback on phone
+            const validIsbn = extractValidIsbn(decodedText);
+            if (!validIsbn) {
+              // Ignore non-ISBN barcodes (e.g. 5-digit price add-on or publisher sticker)
+              return;
+            }
             if (typeof navigator !== 'undefined' && navigator.vibrate) {
               navigator.vibrate([80, 40, 80]);
             }
             stopCamera();
             setCameraActive(false);
-            handleIsbnIdentified(decodedText);
+            handleIsbnIdentified(validIsbn);
           },
           () => {
             // Background scanning noise
           }
         );
+
+        // Apply continuous autofocus & inspect torch/zoom capabilities after stream starts
+        const track = getActiveVideoTrack();
+        if (track && typeof track.getCapabilities === 'function') {
+          const caps = track.getCapabilities() as any;
+          if (Array.isArray(caps.focusMode) && caps.focusMode.includes('continuous')) {
+            track.applyConstraints({ advanced: [{ focusMode: 'continuous' } as any] }).catch(() => {});
+          }
+          if (caps.torch) {
+            setTorchSupported(true);
+          }
+          if (caps.zoom && typeof caps.zoom.min === 'number' && typeof caps.zoom.max === 'number' && caps.zoom.max > caps.zoom.min) {
+            setZoomRange({ min: caps.zoom.min, max: caps.zoom.max });
+          }
+        }
       } catch (err: any) {
         console.error('Failed to start camera:', err);
         setCameraError(
           err.message ||
-            'Camera permission denied or camera unavailable. You can enter the ISBN manually below.'
+            'Camera permission denied or camera unavailable. You can enter the ISBN manually or scan from a photo below.'
         );
         setCameraActive(false);
       }
     }, 150);
+  };
+
+  const handlePhotoScan = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setCameraError(null);
+    setErrorMsg(null);
+    try {
+      await stopCamera();
+      setCameraActive(false);
+      // Ensure hidden scratch container exists for scanFile
+      const scanner = new Html5Qrcode('barcode-photo-scratch', {
+        formatsToSupport: [
+          Html5QrcodeSupportedFormats.EAN_13,
+          Html5QrcodeSupportedFormats.UPC_A,
+          Html5QrcodeSupportedFormats.CODE_128,
+        ],
+        verbose: false,
+        experimentalFeatures: { useBarCodeDetectorIfSupported: true },
+      });
+      const decodedText = await scanner.scanFile(file, false);
+      await scanner.clear();
+      const validIsbn = extractValidIsbn(decodedText) || decodedText.replace(/[^0-9X]/gi, '').trim();
+      if (!validIsbn) {
+        setCameraError('Could not read a valid ISBN from that photo. Try a sharper, well-lit close-up.');
+        return;
+      }
+      handleIsbnIdentified(validIsbn);
+    } catch (err) {
+      console.warn('Photo barcode scan failed:', err);
+      setCameraError('No barcode detected in photo. Ensure the ISBN barcode is sharp, horizontal, and well-lit.');
+    }
   };
 
   // Lookup metadata from Google Books, Apple Books, and Open Library
@@ -546,43 +668,106 @@ export const BarcodeScannerModal: React.FC = () => {
             </div>
           )}
 
+          {/* Hidden scratch container for photo barcode decoding */}
+          <div id="barcode-photo-scratch" className="hidden" />
+          <input
+            ref={photoInputRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            onChange={handlePhotoScan}
+            className="hidden"
+          />
+
           {/* Active Camera Viewfinder */}
           {cameraActive ? (
             <div className="space-y-2">
               <div className="relative w-full rounded-2xl overflow-hidden border border-rule dark:border-rule-dark bg-black shadow-inner min-h-[260px] flex items-center justify-center">
                 <div id="barcode-scanner-video" className="w-full h-full [&_video]:w-full [&_video]:h-full [&_video]:object-cover [&_video]:rounded-2xl" />
-                {/* Aiming Reticle (aligned directly with scanner detection box) */}
+                {/* Aiming Reticle */}
                 <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
                   <div className="w-[88%] max-w-[320px] h-[150px] border-2 border-accent/80 rounded-xl relative shadow-lg bg-accent/5">
                     {/* Animated scanning laser line */}
                     <div className="w-full h-0.5 bg-accent/90 shadow-[0_0_10px_rgba(180,83,9,0.9)] absolute top-1/2 -translate-y-1/2 animate-pulse" />
                     <span className="absolute -bottom-6 left-1/2 -translate-x-1/2 text-3xs font-medium text-white/95 bg-black/75 backdrop-blur-xs px-2.5 py-0.5 rounded-full whitespace-nowrap">
-                      Align barcode inside frame
+                      Hold 15–20 cm away &bull; Keep barcode horizontal
                     </span>
                   </div>
                 </div>
+                {/* Camera Hardware Controls (Torch & Zoom) */}
+                {(torchSupported || zoomRange) && (
+                  <div className="absolute top-2.5 right-2.5 flex items-center gap-1.5">
+                    {zoomRange && (
+                      <button
+                        type="button"
+                        onClick={cycleZoom}
+                        className="px-2 py-1 rounded-full bg-black/65 text-white text-3xs font-mono font-medium flex items-center gap-1 hover:bg-black/85 transition-colors cursor-pointer"
+                        title="Cycle camera zoom (helps macro focus)"
+                      >
+                        <ZoomIn size={12} />
+                        <span>{zoomLevel}x</span>
+                      </button>
+                    )}
+                    {torchSupported && (
+                      <button
+                        type="button"
+                        onClick={toggleTorch}
+                        className={`p-1.5 rounded-full transition-colors cursor-pointer ${
+                          torchOn
+                            ? 'bg-accent text-white'
+                            : 'bg-black/65 text-white hover:bg-black/85'
+                        }`}
+                        title="Toggle flashlight"
+                      >
+                        <Flashlight size={13} />
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  stopCamera();
-                  setCameraActive(false);
-                }}
-                className="w-full py-1.5 rounded-lg border border-rule dark:border-rule-dark bg-surface dark:bg-surface-dark hover:bg-rule/40 text-xs font-medium text-ink-secondary"
-              >
-                Close Camera
-              </button>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    stopCamera();
+                    setCameraActive(false);
+                  }}
+                  className="flex-1 py-1.5 rounded-lg border border-rule dark:border-rule-dark bg-surface dark:bg-surface-dark hover:bg-rule/40 text-xs font-medium text-ink-secondary cursor-pointer"
+                >
+                  Close Camera
+                </button>
+                <button
+                  type="button"
+                  onClick={() => photoInputRef.current?.click()}
+                  className="px-3 py-1.5 rounded-lg border border-rule dark:border-rule-dark bg-surface dark:bg-surface-dark hover:border-accent text-xs font-medium text-ink-secondary flex items-center gap-1.5 cursor-pointer"
+                  title="Capture a sharp photo instead"
+                >
+                  <ImageIcon size={13} />
+                  <span>Use Photo</span>
+                </button>
+              </div>
             </div>
           ) : (
-            /* Open Camera Button */
-            <button
-              type="button"
-              onClick={startCamera}
-              className="w-full py-3 px-4 rounded-xl border border-dashed border-accent/50 dark:border-accent-dark/40 bg-accent-subtle dark:bg-accent-dark-subtle hover:bg-accent/10 flex items-center justify-center gap-2 text-xs font-medium text-accent dark:text-accent-dark transition-all"
-            >
-              <Camera size={16} />
-              <span>Tap to Open Phone Camera for Barcode Scanning</span>
-            </button>
+            /* Open Camera & Photo Fallback Buttons */
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={startCamera}
+                className="flex-1 py-3 px-4 rounded-xl border border-dashed border-accent/50 dark:border-accent-dark/40 bg-accent-subtle dark:bg-accent-dark-subtle hover:bg-accent/10 flex items-center justify-center gap-2 text-xs font-medium text-accent dark:text-accent-dark transition-all cursor-pointer"
+              >
+                <Camera size={16} />
+                <span>Scan with Camera</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => photoInputRef.current?.click()}
+                className="py-3 px-3.5 rounded-xl border border-rule dark:border-rule-dark bg-surface dark:bg-surface-dark hover:border-accent flex items-center justify-center gap-1.5 text-xs font-medium text-ink-secondary hover:text-accent transition-all cursor-pointer"
+                title="Take or upload a crisp photo of the ISBN barcode"
+              >
+                <ImageIcon size={15} />
+                <span>Photo</span>
+              </button>
+            </div>
           )}
 
           {/* Manual ISBN Input & Auto-Lookup */}
