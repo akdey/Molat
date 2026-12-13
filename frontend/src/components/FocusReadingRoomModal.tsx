@@ -112,6 +112,7 @@ export const FocusReadingRoomModal: React.FC = () => {
     }
     return Math.max(0, Math.floor((Date.now() - s.startTime - s.totalPausedMs) / 1000));
   });
+  const [countdown, setCountdown] = useState<number>(0);
 
   // Screen Wake Lock state (Defaults to Normal Sleep to prioritize battery saving)
   const [wakeLockSupported, setWakeLockSupported] = useState<boolean>(true);
@@ -278,8 +279,9 @@ export const FocusReadingRoomModal: React.FC = () => {
     setSessionStartTime(now);
     setTotalPausedMs(0);
     setPausedAt(null);
-    setIsRunning(true);
+    setIsRunning(false);
     setElapsedSeconds(0);
+    setCountdown(3);
     setFinishFlowActive(false);
 
     // Fetch last known page for this book (bookmark + 1)
@@ -305,9 +307,31 @@ export const FocusReadingRoomModal: React.FC = () => {
     // Default to Normal Sleep (no automatic wakeLock request to save maximum battery)
   }, [focusRoomOpen, focusRoomBook]);
 
+  const beginAfterCountdown = () => {
+    const now = Date.now();
+    setCountdown(0);
+    setSessionStartTime(now);
+    setTotalPausedMs(0);
+    setPausedAt(null);
+    setElapsedSeconds(0);
+    setIsRunning(true);
+  };
+
+  useEffect(() => {
+    if (!focusRoomOpen || countdown <= 0) return;
+    const timer = window.setTimeout(() => {
+      if (countdown <= 1) {
+        beginAfterCountdown();
+      } else {
+        setCountdown((c) => c - 1);
+      }
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [focusRoomOpen, countdown]);
+
   // 2. Persist active session to localStorage whenever state changes
   useEffect(() => {
-    if (!focusRoomOpen || !selectedBookId) return;
+    if (!focusRoomOpen || !selectedBookId || countdown > 0) return;
 
     const data: StoredFocusSession = {
       bookId: selectedBookId,
@@ -735,8 +759,30 @@ export const FocusReadingRoomModal: React.FC = () => {
               </div>
             )}
 
-            {/* If FINISH FLOW is NOT active: Show Calm Timer & Soundscape */}
+            {/* If FINISH FLOW is NOT active: Show Countdown or Calm Timer & Soundscape */}
             {!finishFlowActive ? (
+              countdown > 0 ? (
+                <div className="flex flex-col items-center justify-center py-10 sm:py-12 space-y-5 text-center">
+                  <p className="text-xs uppercase tracking-[0.2em] text-warm dark:text-amber-400 font-semibold">
+                    Get Ready
+                  </p>
+                  <div className="w-28 h-28 rounded-full border-2 border-accent/30 dark:border-accent-dark/40 bg-accent/5 dark:bg-accent/10 flex items-center justify-center">
+                    <span className="font-mono text-6xl font-light text-accent dark:text-accent-dark tabular-nums">
+                      {countdown}
+                    </span>
+                  </div>
+                  <p className="text-xs text-ink-muted">
+                    Timer starts at <span className="font-mono">00:00</span> in {countdown}s...
+                  </p>
+                  <button
+                    type="button"
+                    onClick={beginAfterCountdown}
+                    className="px-5 py-2.5 rounded-button bg-accent hover:bg-accent-hover text-white text-xs font-medium cursor-pointer transition-colors min-h-[44px]"
+                  >
+                    Start Now
+                  </button>
+                </div>
+              ) : (
               <div className="flex flex-col items-center justify-center py-6 sm:py-8 space-y-6 text-center">
                 {/* Visual Timer Display */}
                 <div className="relative flex flex-col items-center justify-center">
@@ -854,6 +900,7 @@ export const FocusReadingRoomModal: React.FC = () => {
                   )}
                 </div>
               </div>
+              )
             ) : (
               /* If FINISH FLOW IS ACTIVE: Deterministic Physical Page Entry */
               <form onSubmit={handleSubmitSession} className="space-y-4 py-2 animate-fade-in">
