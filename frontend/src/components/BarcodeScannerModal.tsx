@@ -113,6 +113,11 @@ export const BarcodeScannerModal: React.FC = () => {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const qrCodeScannerRef = useRef<Html5Qrcode | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const scanLoopActiveRef = useRef<boolean>(false);
+  const scanTimerRef = useRef<number | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   // Stop camera when modal is closed
   useEffect(() => {
@@ -124,24 +129,31 @@ export const BarcodeScannerModal: React.FC = () => {
   }, [scannerOpen]);
 
   const getActiveVideoTrack = (): MediaStreamTrack | null => {
-    const videoEl = document.querySelector('#barcode-scanner-video video') as HTMLVideoElement | null;
-    const stream = videoEl?.srcObject as MediaStream | null;
-    return stream?.getVideoTracks()?.[0] ?? null;
+    return streamRef.current?.getVideoTracks()?.[0] ?? null;
   };
 
   const stopCamera = async () => {
+    scanLoopActiveRef.current = false;
+    if (scanTimerRef.current !== null) {
+      window.clearTimeout(scanTimerRef.current);
+      scanTimerRef.current = null;
+    }
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
     setTorchOn(false);
     setTorchSupported(false);
     setZoomRange(null);
     setZoomLevel(1);
     if (qrCodeScannerRef.current) {
       try {
-        if (qrCodeScannerRef.current.isScanning) {
-          await qrCodeScannerRef.current.stop();
-        }
         await qrCodeScannerRef.current.clear();
-      } catch (err) {
-        console.warn('Error stopping camera:', err);
+      } catch {
+        // Ignore clear errors on unmounted scratch node
       } finally {
         qrCodeScannerRef.current = null;
       }
@@ -175,59 +187,89 @@ export const BarcodeScannerModal: React.FC = () => {
     }
   };
 
+  const handleDetectedRawBarcode = (raw: string): boolean => {
+    const validIsbn = extractValidIsbn(raw);
+    if (!validIsbn) return false;
+    if (typeof navigator !== 'undefined' && navigator.vibrate) {
+      navigator.vibrate([80, 40, 80]);
+    }
+    stopCamera();
+    setCameraActive(false);
+    handleIsbnIdentified(validIsbn);
+    return true;
+  };
+
+  const decodeVideoFrameViaCanvas = async (
+    video: HTMLVideoElement,
+    scanner: Html5Qrcode,
+    fullFrame: boolean
+  ): Promise<string | null> => {
+    const vw = video.videoWidth;
+    const vh = video.videoHeight;
+    if (!vw || !vh) return null;
+
+    if (!canvasRef.current) {
+      canvasRef.current = document.createElement('canvas');
+    }
+    const canvas = canvasRef.current;
+
+    // Crop center 88% x 55% at native 1:1 pixels (or full frame periodically)
+    const sx = fullFrame ? 0 : Math.floor(vw * 0.06);
+    const sy = fullFrame ? 0 : Math.floor(vh * 0.22);
+    const sw = fullFrame ? vw : Math.floor(vw * 0.88);
+    const sh = fullFrame ? vh : Math.floor(vh * 0.56);
+
+    canvas.width = sw;
+    canvas.height = sh;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.drawImage(video, sx, sy, sw, sh, 0, 0, sw, sh);
+
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, 'image/jpeg', 0.92)
+    );
+    if (!blob) return null;
+
+    const file = new File([blob], 'frame.jpg', { type: 'image/jpeg' });
+    try {
+      return await scanner.scanFile(file, false);
+    } catch {
+      return null;
+    }
+  };
+
   const startCamera = async () => {
     setCameraError(null);
     setCameraActive(true);
 
-    // Wait for DOM element to mount
+    // Wait for <video> element to mount
     setTimeout(async () => {
       try {
         await stopCamera();
 
-        const html5QrCode = new Html5Qrcode('barcode-scanner-video', {
-          formatsToSupport: [
-            Html5QrcodeSupportedFormats.EAN_13,
-            Html5QrcodeSupportedFormats.UPC_A,
-            Html5QrcodeSupportedFormats.CODE_128,
-          ],
-          verbose: false,
-          experimentalFeatures: {
-            useBarCodeDetectorIfSupported: true,
+        if (!navigator.mediaDevices?.getUserMedia) {
+          throw new Error('Camera API unavailable in this browser.');
+        }
+
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: { ideal: 'environment' },
+            width: { min: 640, ideal: 1920 },
+            height: { min: 480, ideal: 1080 },
           },
+          audio: false,
         });
+        streamRef.current = stream;
 
-        qrCodeScannerRef.current = html5QrCode;
+        const videoEl = videoRef.current;
+        if (!videoEl) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        videoEl.srcObject = stream;
+        await videoEl.play();
 
-        await html5QrCode.start(
-          { facingMode: 'environment' },
-          {
-            fps: 15,
-            // Scan the full video frame so object-cover / ROI cropping never clips quiet zones
-            videoConstraints: {
-              facingMode: { ideal: 'environment' },
-              width: { min: 640, ideal: 1280 },
-              height: { min: 480, ideal: 720 },
-            },
-          },
-          (decodedText) => {
-            const validIsbn = extractValidIsbn(decodedText);
-            if (!validIsbn) {
-              // Ignore non-ISBN barcodes (e.g. 5-digit price add-on or publisher sticker)
-              return;
-            }
-            if (typeof navigator !== 'undefined' && navigator.vibrate) {
-              navigator.vibrate([80, 40, 80]);
-            }
-            stopCamera();
-            setCameraActive(false);
-            handleIsbnIdentified(validIsbn);
-          },
-          () => {
-            // Background scanning noise
-          }
-        );
-
-        // Apply continuous autofocus & inspect torch/zoom capabilities after stream starts
+        // Apply continuous autofocus & inspect torch/zoom capabilities
         const track = getActiveVideoTrack();
         if (track && typeof track.getCapabilities === 'function') {
           const caps = track.getCapabilities() as any;
@@ -241,6 +283,64 @@ export const BarcodeScannerModal: React.FC = () => {
             setZoomRange({ min: caps.zoom.min, max: caps.zoom.max });
           }
         }
+
+        // Prepare native BarcodeDetector (when supported) + full-res Html5Qrcode.scanFile fallback
+        const NativeBarcodeDetector = (window as any).BarcodeDetector;
+        let nativeDetector: any = null;
+        if (NativeBarcodeDetector) {
+          try {
+            nativeDetector = new NativeBarcodeDetector({
+              formats: ['ean_13', 'upc_a', 'code_128'],
+            });
+          } catch {
+            nativeDetector = null;
+          }
+        }
+
+        const scanner = new Html5Qrcode('barcode-photo-scratch', {
+          formatsToSupport: [
+            Html5QrcodeSupportedFormats.EAN_13,
+            Html5QrcodeSupportedFormats.UPC_A,
+            Html5QrcodeSupportedFormats.CODE_128,
+          ],
+          verbose: false,
+          experimentalFeatures: { useBarCodeDetectorIfSupported: true },
+        });
+        qrCodeScannerRef.current = scanner;
+
+        scanLoopActiveRef.current = true;
+        let tick = 0;
+
+        const runScanTick = async () => {
+          if (!scanLoopActiveRef.current || !videoRef.current) return;
+          const v = videoRef.current;
+
+          if (v.readyState >= 2 && v.videoWidth > 0) {
+            // 1. Fast native BarcodeDetector directly on live video
+            if (nativeDetector) {
+              try {
+                const barcodes = await nativeDetector.detect(v);
+                for (const b of barcodes) {
+                  if (b?.rawValue && handleDetectedRawBarcode(b.rawValue)) return;
+                }
+              } catch {
+                // Fall through to full-res canvas scanFile
+              }
+            }
+
+            // 2. Full-resolution canvas + scanFile (same decoder path that works for photos)
+            // Alternate center band and full frame every 4th tick
+            const raw = await decodeVideoFrameViaCanvas(v, scanner, tick % 4 === 3);
+            if (raw && handleDetectedRawBarcode(raw)) return;
+            tick += 1;
+          }
+
+          if (scanLoopActiveRef.current) {
+            scanTimerRef.current = window.setTimeout(runScanTick, 220);
+          }
+        };
+
+        scanTimerRef.current = window.setTimeout(runScanTick, 250);
       } catch (err: any) {
         console.error('Failed to start camera:', err);
         setCameraError(
@@ -249,7 +349,7 @@ export const BarcodeScannerModal: React.FC = () => {
         );
         setCameraActive(false);
       }
-    }, 150);
+    }, 100);
   };
 
   const handlePhotoScan = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -682,8 +782,14 @@ export const BarcodeScannerModal: React.FC = () => {
           {/* Active Camera Viewfinder */}
           {cameraActive ? (
             <div className="space-y-2">
-              <div className="relative w-full rounded-2xl overflow-hidden border border-rule dark:border-rule-dark bg-black shadow-inner min-h-[260px] flex items-center justify-center">
-                <div id="barcode-scanner-video" className="w-full h-full [&_video]:w-full [&_video]:h-full [&_video]:object-cover [&_video]:rounded-2xl" />
+              <div className="relative w-full rounded-2xl overflow-hidden border border-rule dark:border-rule-dark bg-black shadow-inner h-[260px] flex items-center justify-center">
+                <video
+                  ref={videoRef}
+                  playsInline
+                  muted
+                  autoPlay
+                  className="w-full h-full object-cover rounded-2xl"
+                />
                 {/* Aiming Reticle */}
                 <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
                   <div className="w-[88%] max-w-[320px] h-[150px] border-2 border-accent/80 rounded-xl relative shadow-lg bg-accent/5">
