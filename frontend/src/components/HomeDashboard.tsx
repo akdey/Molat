@@ -376,14 +376,13 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                 type="button"
                 onClick={() => setActiveTab('tracker')}
                 className="inline-flex items-center gap-1.5 text-2xs text-ink-secondary dark:text-ink-dark-secondary hover:text-accent dark:hover:text-accent-dark transition-colors cursor-pointer"
-                title={`View reading streak heatmap (Record: ${longestStreak}d)`}
+                title={`View reading streak heatmap (Best: ${longestStreak}d)`}
               >
                 <Flame
                   size={13}
                   className={`text-warm dark:text-amber-400 ${streakAtRisk ? 'animate-pulse' : ''}`}
                 />
                 <span className="tabular-nums font-medium">{currentStreak}-day streak</span>
-                <span className="text-ink-muted">&bull; Record: {longestStreak}d</span>
               </button>
               {streakAtRisk && (
                 <span className="text-2xs text-warm dark:text-amber-400 font-medium">
