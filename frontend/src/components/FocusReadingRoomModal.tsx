@@ -142,6 +142,14 @@ export const FocusReadingRoomModal: React.FC = () => {
   const [estimatedPaceMpp, setEstimatedPaceMpp] = useState<number | null>(null);
   const [sessionNote, setSessionNote] = useState<string>('');
   const [finishFlowActive, setFinishFlowActive] = useState<boolean>(false);
+  const formatIstDate = (ms: number): string =>
+    new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date(ms));
+  const [selectedSessionDate, setSelectedSessionDate] = useState<string>(() =>
+    formatIstDate(sessionStartTime || Date.now())
+  );
+  const startDateIst = formatIstDate(sessionStartTime || Date.now());
+  const todayIst = formatIstDate(Date.now());
+  const crossesMidnightIst = startDateIst !== todayIst;
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -513,6 +521,7 @@ export const FocusReadingRoomModal: React.FC = () => {
         })
         .catch(() => {});
     }
+    setSelectedSessionDate(formatIstDate(sessionStartTime || Date.now()));
     setFinishFlowActive(true);
   };
 
@@ -566,6 +575,7 @@ export const FocusReadingRoomModal: React.FC = () => {
         end_page: endPage,
         duration_minutes: sessionMinutes,
         session_note: sessionNote.trim() || `Focus Reading Session (${formatTimer(elapsedSeconds)})`,
+        session_date: selectedSessionDate,
       });
 
       // Clear persisted session from localStorage
@@ -924,6 +934,43 @@ export const FocusReadingRoomModal: React.FC = () => {
                   </div>
 
                   {/* Page Inputs Grid */}
+                  {crossesMidnightIst && (
+                    <div className="p-3 rounded-xl bg-accent/5 dark:bg-accent/10 border border-accent/20 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-3xs uppercase tracking-wider font-semibold text-accent">
+                          Session Crossed Midnight (IST)
+                        </span>
+                        <span className="text-3xs text-ink-muted font-mono">
+                          Started {startDateIst}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedSessionDate(startDateIst)}
+                          className={`px-3 py-2 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
+                            selectedSessionDate === startDateIst
+                              ? 'bg-accent text-white border-accent'
+                              : 'bg-canvas dark:bg-canvas-dark text-ink dark:text-ink-dark border-rule dark:border-rule-dark hover:border-accent'
+                          }`}
+                        >
+                          {startDateIst} (Start Day)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedSessionDate(todayIst)}
+                          className={`px-3 py-2 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
+                            selectedSessionDate === todayIst
+                              ? 'bg-accent text-white border-accent'
+                              : 'bg-canvas dark:bg-canvas-dark text-ink dark:text-ink-dark border-rule dark:border-rule-dark hover:border-accent'
+                          }`}
+                        >
+                          {todayIst} (Today)
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
                   <div className="space-y-1.5">
                     <div className="grid grid-cols-2 gap-3">
                       <div className="space-y-1">
