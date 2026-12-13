@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode';
 import { BarcodeDetector as WasmBarcodeDetector, prepareZXingModule } from 'barcode-detector/ponyfill';
 import { X, Camera, Check, AlertTriangle, BookOpen, RefreshCw, Search, Sparkles, Flashlight, ZoomIn, Image as ImageIcon, SwitchCamera } from 'lucide-react';
 import { useLibraryStore } from '../store/useLibraryStore';
@@ -129,7 +128,6 @@ export const BarcodeScannerModal: React.FC = () => {
     return { existingGenres: list, genreCounts: counts };
   }, [books]);
 
-  const qrCodeScannerRef = useRef<Html5Qrcode | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const scanLoopActiveRef = useRef<boolean>(false);
@@ -166,15 +164,6 @@ export const BarcodeScannerModal: React.FC = () => {
     setTorchSupported(false);
     setZoomRange(null);
     setZoomLevel(1);
-    if (qrCodeScannerRef.current) {
-      try {
-        await qrCodeScannerRef.current.clear();
-      } catch {
-        // Ignore clear errors on unmounted scratch node
-      } finally {
-        qrCodeScannerRef.current = null;
-      }
-    }
   };
 
   const toggleTorch = async () => {
@@ -214,45 +203,6 @@ export const BarcodeScannerModal: React.FC = () => {
     setCameraActive(false);
     handleIsbnIdentified(validIsbn);
     return true;
-  };
-
-  const decodeVideoFrameViaCanvas = async (
-    video: HTMLVideoElement,
-    scanner: Html5Qrcode,
-    fullFrame: boolean
-  ): Promise<string | null> => {
-    const vw = video.videoWidth;
-    const vh = video.videoHeight;
-    if (!vw || !vh) return null;
-
-    if (!canvasRef.current) {
-      canvasRef.current = document.createElement('canvas');
-    }
-    const canvas = canvasRef.current;
-
-    // Crop center 88% x 55% at native 1:1 pixels (or full frame periodically)
-    const sx = fullFrame ? 0 : Math.floor(vw * 0.06);
-    const sy = fullFrame ? 0 : Math.floor(vh * 0.22);
-    const sw = fullFrame ? vw : Math.floor(vw * 0.88);
-    const sh = fullFrame ? vh : Math.floor(vh * 0.56);
-
-    canvas.width = sw;
-    canvas.height = sh;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return null;
-    ctx.drawImage(video, sx, sy, sw, sh, 0, 0, sw, sh);
-
-    const blob = await new Promise<Blob | null>((resolve) =>
-      canvas.toBlob(resolve, 'image/jpeg', 0.92)
-    );
-    if (!blob) return null;
-
-    const file = new File([blob], 'frame.jpg', { type: 'image/jpeg' });
-    try {
-      return await scanner.scanFile(file, false);
-    } catch {
-      return null;
-    }
   };
 
   const startCamera = async (preferredDeviceId?: string) => {
@@ -426,19 +376,46 @@ export const BarcodeScannerModal: React.FC = () => {
     try {
       await stopCamera();
       setCameraActive(false);
-      // Ensure hidden scratch container exists for scanFile
-      const scanner = new Html5Qrcode('barcode-photo-scratch', {
-        formatsToSupport: [
-          Html5QrcodeSupportedFormats.EAN_13,
-          Html5QrcodeSupportedFormats.UPC_A,
-          Html5QrcodeSupportedFormats.CODE_128,
-        ],
-        verbose: false,
-        experimentalFeatures: { useBarCodeDetectorIfSupported: true },
+
+      prepareZXingModule({
+        overrides: {
+          locateFile: (path: string, prefix: string) =>
+            path.endsWith('.wasm') ? '/wasm/zxing_reader.wasm' : prefix + path,
+        },
       });
-      const decodedText = await scanner.scanFile(file, false);
-      await scanner.clear();
-      const validIsbn = extractValidIsbn(decodedText) || decodedText.replace(/[^0-9X]/gi, '').trim();
+
+      const wasmDetector = new WasmBarcodeDetector({
+        formats: ['ean_13', 'upc_a', 'code_128'],
+      });
+
+      let barcodes = [];
+      if (typeof createImageBitmap === 'function') {
+        const bitmap = await createImageBitmap(file);
+        try {
+          barcodes = await wasmDetector.detect(bitmap);
+        } finally {
+          bitmap.close?.();
+        }
+      } else {
+        const imgUrl = URL.createObjectURL(file);
+        try {
+          const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+            const el = new Image();
+            el.onload = () => resolve(el);
+            el.onerror = reject;
+            el.src = imgUrl;
+          });
+          barcodes = await wasmDetector.detect(img);
+        } finally {
+          URL.revokeObjectURL(imgUrl);
+        }
+      }
+
+      const validIsbn =
+        barcodes.map((b) => extractValidIsbn(b.rawValue)).find(Boolean) ||
+        barcodes[0]?.rawValue?.replace(/[^0-9X]/gi, '').trim() ||
+        '';
+
       if (!validIsbn) {
         setCameraError('Could not read a valid ISBN from that photo. Try a sharper, well-lit close-up.');
         return;
@@ -446,7 +423,7 @@ export const BarcodeScannerModal: React.FC = () => {
       handleIsbnIdentified(validIsbn);
     } catch (err) {
       console.warn('Photo barcode scan failed:', err);
-      setCameraError('No barcode detected in photo. Ensure the ISBN barcode is sharp, horizontal, and well-lit.');
+      setCameraError('No barcode detected in photo. Ensure the ISBN barcode is sharp, well-lit, and in focus.');
     }
   };
 
@@ -829,8 +806,7 @@ export const BarcodeScannerModal: React.FC = () => {
             </div>
           )}
 
-          {/* Hidden scratch container for photo barcode decoding */}
-          <div id="barcode-photo-scratch" className="hidden" />
+          {/* Hidden photo file input */}
           <input
             ref={photoInputRef}
             type="file"
