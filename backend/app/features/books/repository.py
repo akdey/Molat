@@ -3,10 +3,11 @@ import uuid
 from datetime import datetime
 from typing import List, Optional, Dict, Any, Union
 from zoneinfo import ZoneInfo
-from sqlalchemy import select, update, delete
+from sqlalchemy import select, update, delete, func
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.features.books.entity import BookEntity
 from app.features.genres.entity import GenreEntity, BookGenreEntity
+from app.features.genres.normalizer import normalize_genre_list
 from app.features.books.models import Book, BookCreate, BookUpdate, ReadingStatus, BookCondition
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -77,14 +78,9 @@ class BookRepository:
         return str(uuid.uuid4())
 
     async def _sync_genres(self, book_id: str, genre_input: Any) -> None:
-        if not genre_input:
+        if genre_input is None:
             return
-        if isinstance(genre_input, str):
-            genre_names = [g.strip() for g in genre_input.split(",") if g.strip()]
-        elif isinstance(genre_input, (list, set, tuple)):
-            genre_names = [str(g).strip() for g in genre_input if str(g).strip()]
-        else:
-            return
+        genre_names = normalize_genre_list(genre_input)
 
         # Fetch existing junction links for this book
         existing_stmt = select(BookGenreEntity).where(BookGenreEntity.book_id == book_id)
@@ -93,7 +89,7 @@ class BookRepository:
 
         target_genre_ids = set()
         for gname in genre_names:
-            stmt = select(GenreEntity).where(GenreEntity.name == gname)
+            stmt = select(GenreEntity).where(func.lower(GenreEntity.name) == gname.lower()).limit(1)
             res = await self.session.execute(stmt)
             genre = res.scalar_one_or_none()
             if not genre:

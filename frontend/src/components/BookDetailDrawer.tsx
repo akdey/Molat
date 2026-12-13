@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   X,
@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import type { Book, ReadingStatus, BookCondition, ReadingLog, LendingRecord } from '../types/book';
 import { useLibraryStore } from '../store/useLibraryStore';
+import { GenrePicker } from './GenrePicker';
 import { BookCover } from './BookCover';
 import { CoverPickerModal } from './CoverPickerModal';
 import { WhatsAppReminderModal } from './WhatsAppReminderModal';
@@ -120,6 +121,7 @@ async function fetchDynamicSynopsis(
 
 export const BookDetailDrawer: React.FC = () => {
   const {
+    books,
     selectedBook,
     setSelectedBook,
     updateBookDetails,
@@ -143,7 +145,20 @@ export const BookDetailDrawer: React.FC = () => {
   const [location, setLocation] = useState<string>('Home Shelf');
   const [notes, setNotes] = useState<string>('');
   const [pageCountInput, setPageCountInput] = useState<string>('');
+  const [genreInput, setGenreInput] = useState<string>('');
   const [isEditing, setIsEditing] = useState<boolean>(false);
+
+  const { existingGenres, genreCounts } = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const b of books) {
+      if (!b.genre) continue;
+      for (const g of b.genre.split(',').map((s) => s.trim()).filter(Boolean)) {
+        counts[g] = (counts[g] || 0) + 1;
+      }
+    }
+    const list = Object.keys(counts).sort((a, b) => counts[b] - counts[a] || a.localeCompare(b));
+    return { existingGenres: list, genreCounts: counts };
+  }, [books]);
 
   const [synopsis, setSynopsis] = useState<string | null>(null);
   const [loadingSynopsis, setLoadingSynopsis] = useState<boolean>(false);
@@ -165,6 +180,7 @@ export const BookDetailDrawer: React.FC = () => {
       setLocation(selectedBook.location || 'Home Shelf');
       setNotes(selectedBook.notes || '');
       setPageCountInput(selectedBook.page_count ? String(selectedBook.page_count) : '');
+      setGenreInput(selectedBook.genre || '');
       setIsEditing(false);
       setSaveSuccess(false);
       setErrorMsg(null);
@@ -219,6 +235,7 @@ export const BookDetailDrawer: React.FC = () => {
     setLocation(selectedBook.location || 'Home Shelf');
     setNotes(selectedBook.notes || '');
     setPageCountInput(selectedBook.page_count ? String(selectedBook.page_count) : '');
+    setGenreInput(selectedBook.genre || '');
     setIsEditing(false);
   };
 
@@ -234,6 +251,7 @@ export const BookDetailDrawer: React.FC = () => {
         location: location.trim() || undefined,
         notes: notes.trim() || undefined,
         page_count: !Number.isNaN(parsedPages) && parsedPages > 0 ? parsedPages : undefined,
+        genre: genreInput.trim(),
       });
       setSaveSuccess(true);
       setIsEditing(false);
@@ -729,6 +747,18 @@ export const BookDetailDrawer: React.FC = () => {
                                   className="w-full px-2.5 py-1.5 rounded-lg border border-rule dark:border-rule-dark bg-surface-raised dark:bg-surface-dark-raised text-xs font-mono text-ink dark:text-ink-dark focus:outline-none focus:border-accent"
                                 />
                               </div>
+                            </div>
+
+                            <div className="space-y-1">
+                              <label className="text-3xs uppercase tracking-wider font-medium text-ink-muted">
+                                Categories / Genres
+                              </label>
+                              <GenrePicker
+                                value={genreInput}
+                                onChange={setGenreInput}
+                                existingGenres={existingGenres}
+                                genreCounts={genreCounts}
+                              />
                             </div>
 
                             <div className="space-y-1">

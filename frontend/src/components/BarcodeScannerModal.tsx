@@ -1,10 +1,12 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode';
 import { X, Camera, Check, AlertTriangle, BookOpen, RefreshCw, Search, Sparkles, Flashlight, ZoomIn, Image as ImageIcon } from 'lucide-react';
 import { useLibraryStore } from '../store/useLibraryStore';
 import { createBook } from '../api/client';
 import type { BookCondition, ReadingStatus } from '../types/book';
+import { GenrePicker } from './GenrePicker';
+import { parseAndNormalizeGenres } from '../utils/genreNormalizer';
 
 // Helper functions to convert between ISBN-13 and ISBN-10
 function deriveIsbn10(isbn13: string): string | null {
@@ -111,6 +113,18 @@ export const BarcodeScannerModal: React.FC = () => {
   const [location, setLocation] = useState('');
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const { existingGenres, genreCounts } = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const b of books) {
+      if (!b.genre) continue;
+      for (const g of b.genre.split(',').map((s) => s.trim()).filter(Boolean)) {
+        counts[g] = (counts[g] || 0) + 1;
+      }
+    }
+    const list = Object.keys(counts).sort((a, b) => counts[b] - counts[a] || a.localeCompare(b));
+    return { existingGenres: list, genreCounts: counts };
+  }, [books]);
 
   const qrCodeScannerRef = useRef<Html5Qrcode | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -429,14 +443,7 @@ export const BarcodeScannerModal: React.FC = () => {
               setAuthors(info.authors.join(', '));
             }
             if (info.categories && info.categories.length > 0) {
-              const cleaned = Array.from(
-                new Set(
-                  (info.categories as string[])
-                    .flatMap((c) => c.split('/'))
-                    .map((s) => s.trim())
-                    .filter((s) => s && s.toLowerCase() !== 'general')
-                )
-              ).slice(0, 2);
+              const cleaned = parseAndNormalizeGenres(info.categories as string[], existingGenres).slice(0, 3);
               if (cleaned.length > 0) setGenre(cleaned.join(', '));
             }
             if (info.publisher) {
@@ -525,7 +532,10 @@ export const BarcodeScannerModal: React.FC = () => {
                 foundTitle = item.trackName;
               }
               if (item.artistName) setAuthors((prev) => prev || item.artistName);
-              if (item.primaryGenreName) setGenre((prev) => prev || item.primaryGenreName);
+              if (item.primaryGenreName) {
+                const appleNorm = parseAndNormalizeGenres([item.primaryGenreName], existingGenres);
+                if (appleNorm.length > 0) setGenre((prev) => prev || appleNorm.join(', '));
+              }
               if (foundRp === 0 && item.price && typeof item.price === 'number' && item.price > 0) {
                 foundRp = Math.round(item.price);
                 setRp(foundRp);
@@ -557,10 +567,11 @@ export const BarcodeScannerModal: React.FC = () => {
               setAuthors((prev) => prev || item.authors.map((a: any) => a.name).join(', '));
             }
             if (item.subjects && item.subjects.length > 0) {
-              const olGenres = (item.subjects as Array<{ name?: string }>)
+              const rawOl = (item.subjects as Array<{ name?: string }>)
                 .map((s) => (s.name || '').trim())
                 .filter(Boolean)
-                .slice(0, 2);
+                .slice(0, 4);
+              const olGenres = parseAndNormalizeGenres(rawOl, existingGenres).slice(0, 3);
               if (olGenres.length > 0) setGenre((prev) => prev || olGenres.join(', '));
             }
             if (item.publishers && item.publishers.length > 0) {
@@ -998,12 +1009,11 @@ export const BarcodeScannerModal: React.FC = () => {
                 <label className="text-3xs uppercase tracking-wider font-medium text-ink-muted">
                   Categories / Genres
                 </label>
-                <input
-                  type="text"
+                <GenrePicker
                   value={genre}
-                  onChange={(e) => setGenre(e.target.value)}
-                  placeholder="e.g. Fiction, Mystery, Thriller"
-                  className="w-full px-2.5 py-1.5 rounded-lg border border-rule dark:border-rule-dark bg-surface dark:bg-surface-dark text-xs focus:outline-none focus:border-accent"
+                  onChange={setGenre}
+                  existingGenres={existingGenres}
+                  genreCounts={genreCounts}
                 />
               </div>
               <div className="space-y-1">
