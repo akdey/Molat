@@ -83,10 +83,48 @@ async def _fetch_google_info(client: httpx.AsyncClient, query: str) -> Optional[
             items = res.json().get("items") or []
             if not items:
                 return None
-            return items[0].get("volumeInfo") or {}
+            volume_info = items[0].get("volumeInfo") or {}
+            volume_id = items[0].get("id")
+            # Google Books search endpoint omits dimensions; fetch individual volume detail when missing
+            if volume_id and not volume_info.get("dimensions"):
+                try:
+                    detail_params: Dict[str, Any] = {"key": api_key} if api_key else {}
+                    detail_res = await client.get(
+                        f"https://www.googleapis.com/books/v1/volumes/{volume_id}",
+                        params=detail_params,
+                        headers=HEADERS,
+                    )
+                    if detail_res.status_code == 200:
+                        detail_info = detail_res.json().get("volumeInfo") or {}
+                        if detail_info.get("dimensions"):
+                            volume_info["dimensions"] = detail_info["dimensions"]
+                        for k in ("pageCount", "description", "averageRating", "ratingsCount", "previewLink", "infoLink"):
+                            if k not in volume_info and k in detail_info:
+                                volume_info[k] = detail_info[k]
+                except Exception:
+                    pass
+            return volume_info
         except Exception:
             return None
     return None
+
+
+def _parse_openlibrary_dimensions(raw: Optional[str]) -> Dict[str, int]:
+    """Parse Open Library physical_dimensions (e.g. '8.5 x 5.5 x 1.2 inches' or '21 x 14 x 2.5 cm')."""
+    if not raw or not isinstance(raw, str):
+        return {}
+    nums = [float(x) for x in re.findall(r"(\d+(?:\.\d+)?)", raw)]
+    if not nums:
+        return {}
+    lower = raw.lower()
+    factor = 25.4 if ("inch" in lower or "in" in lower.split()) else (10.0 if "cm" in lower else 1.0)
+    mms = sorted((round(n * factor) for n in nums if n > 0), reverse=True)
+    out: Dict[str, int] = {}
+    if mms and 50 <= mms[0] <= 600:
+        out["height_mm"] = mms[0]
+    if len(mms) >= 3 and 2 <= mms[-1] <= 200:
+        out["thickness_mm"] = mms[-1]
+    return out
 
 
 async def _fetch_openlibrary_info(client: httpx.AsyncClient, isbn: str) -> Dict[str, Any]:
@@ -112,6 +150,11 @@ async def _fetch_openlibrary_info(client: httpx.AsyncClient, isbn: str) -> Dict[
                 pc = isbn_data["number_of_pages"]
                 if 1 <= pc <= 20000:
                     out["page_count"] = pc
+            ol_dims = _parse_openlibrary_dimensions(isbn_data.get("physical_dimensions"))
+            if "height_mm" in ol_dims:
+                out["height_mm"] = ol_dims["height_mm"]
+            if "thickness_mm" in ol_dims:
+                out["thickness_mm"] = ol_dims["thickness_mm"]
             works = isbn_data.get("works") or []
             if works and works[0].get("key"):
                 w_res = await client.get(

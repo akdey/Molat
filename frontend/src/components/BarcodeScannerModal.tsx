@@ -495,17 +495,35 @@ export const BarcodeScannerModal: React.FC = () => {
             if (typeof info.ratingsCount === 'number' && info.ratingsCount > 0) {
               setCommunityRatingCount(info.ratingsCount);
             }
-            if (info.dimensions) {
+            const applyGoogleDimensions = (dims: any) => {
+              if (!dims) return;
               const parseMm = (raw?: string): number | undefined => {
                 if (!raw || typeof raw !== 'string') return undefined;
                 const val = parseFloat(raw);
                 if (isNaN(val) || val <= 0) return undefined;
                 return raw.toLowerCase().includes('cm') ? Math.round(val * 10) : Math.round(val);
               };
-              const h = parseMm(info.dimensions.height);
-              const t = parseMm(info.dimensions.thickness);
+              const h = parseMm(dims.height);
+              const t = parseMm(dims.thickness);
               if (h && h >= 50 && h <= 600) setHeightMm(h);
               if (t && t >= 2 && t <= 200) setThicknessMm(t);
+            };
+
+            if (info.dimensions) {
+              applyGoogleDimensions(info.dimensions);
+            } else if (item.id) {
+              // Google Books search endpoint omits dimensions; fetch individual volume detail
+              try {
+                const detailRes = await fetch(
+                  `https://www.googleapis.com/books/v1/volumes/${encodeURIComponent(item.id)}`
+                );
+                if (detailRes.ok) {
+                  const detailData = await detailRes.json();
+                  applyGoogleDimensions(detailData?.volumeInfo?.dimensions);
+                }
+              } catch {
+                // Non-fatal
+              }
             }
 
             // Extract industry identifiers (ISBN-10 & ISBN-13)
