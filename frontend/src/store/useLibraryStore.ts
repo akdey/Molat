@@ -187,7 +187,7 @@ function readBooksCache(user: string | null): { books: Book[]; portfolio: Portfo
       return { books: parsed.books, portfolio: parsed.portfolio || null };
     }
   } catch {
-    // Ignore corrupt cache
+    // Ignore corrupted cache
   }
   return null;
 }
@@ -195,30 +195,37 @@ function readBooksCache(user: string | null): { books: Book[]; portfolio: Portfo
 function writeBooksCache(user: string | null, books: Book[], portfolio: PortfolioSummary | null): void {
   if (typeof localStorage === 'undefined' || !user) return;
   try {
-    localStorage.setItem(`${BOOKS_CACHE_PREFIX}${user}`, JSON.stringify({ books, portfolio }));
+    localStorage.setItem(
+      `${BOOKS_CACHE_PREFIX}${user}`,
+      JSON.stringify({ books, portfolio, cachedAt: Date.now() })
+    );
   } catch {
-    // Ignore quota exceeded
+    // Ignore storage quota errors
   }
 }
 
-function clearBooksCache(user?: string | null): void {
+function clearBooksCache(): void {
   if (typeof localStorage === 'undefined') return;
   try {
-    if (user) {
-      localStorage.removeItem(`${BOOKS_CACHE_PREFIX}${user}`);
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(BOOKS_CACHE_PREFIX)) {
+        localStorage.removeItem(k);
+      }
     }
   } catch {
     // Ignore
   }
 }
 
-const initialAuthToken = typeof localStorage !== 'undefined' ? localStorage.getItem('molat_auth_token') : null;
-const initialAuthUser = typeof localStorage !== 'undefined' ? localStorage.getItem('molat_auth_user') : null;
-const initialCachedBooks = initialAuthToken && initialAuthUser ? readBooksCache(initialAuthUser) : null;
+export const useLibraryStore = create<LibraryState>((set, get) => {
+  const initialToken = typeof localStorage !== 'undefined' ? localStorage.getItem('molat_auth_token') : null;
+  const initialUser = typeof localStorage !== 'undefined' ? localStorage.getItem('molat_auth_user') : null;
+  const initialCache = initialToken && initialUser ? readBooksCache(initialUser) : null;
 
-export const useLibraryStore = create<LibraryState>((set, get) => ({
-  books: initialCachedBooks?.books || [],
-  portfolio: initialCachedBooks?.portfolio || null,
+  return {
+  books: initialCache?.books || [],
+  portfolio: initialCache?.portfolio || null,
   streakSummary: null,
   wishlist: [],
   loading: false,
@@ -432,14 +439,13 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   },
 
   logout: () => {
-    const currentUser = get().authUser;
     if (typeof localStorage !== 'undefined') {
       localStorage.removeItem('molat_auth_token');
       localStorage.removeItem('molat_auth_user');
       localStorage.removeItem('molat_auth_email');
       localStorage.removeItem('molat_auth_role');
       localStorage.removeItem('molat_active_focus_session_v1');
-      clearBooksCache(currentUser);
+      clearBooksCache();
     }
     set({
       authToken: null,
@@ -504,7 +510,8 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   },
 
   loadAllData: async (forceRefresh = false) => {
-    if (forceRefresh || get().books.length > 0) {
+    const hasCachedBooks = get().books.length > 0;
+    if (forceRefresh || hasCachedBooks) {
       set({ refreshing: true, error: null });
     } else {
       set({ loading: true, error: null });
@@ -771,4 +778,5 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     await get().loadBooks(true);
     return res;
   },
-}));
+  };
+});
