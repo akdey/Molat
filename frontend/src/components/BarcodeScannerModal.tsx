@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode';
-import { X, Camera, Check, AlertTriangle, BookOpen, RefreshCw, Search, Sparkles, Flashlight, ZoomIn, Image as ImageIcon } from 'lucide-react';
+import { BarcodeDetector as WasmBarcodeDetector, prepareZXingModule } from 'barcode-detector/ponyfill';
+import { X, Camera, Check, AlertTriangle, BookOpen, RefreshCw, Search, Sparkles, Flashlight, ZoomIn, Image as ImageIcon, SwitchCamera } from 'lucide-react';
 import { useLibraryStore } from '../store/useLibraryStore';
 import { createBook } from '../api/client';
 import type { BookCondition, ReadingStatus } from '../types/book';
@@ -89,6 +90,8 @@ export const BarcodeScannerModal: React.FC = () => {
   const [torchOn, setTorchOn] = useState<boolean>(false);
   const [zoomRange, setZoomRange] = useState<{ min: number; max: number } | null>(null);
   const [zoomLevel, setZoomLevel] = useState<number>(1);
+  const [availableCameras, setAvailableCameras] = useState<MediaDeviceInfo[]>([]);
+  const [activeCameraId, setActiveCameraId] = useState<string | null>(null);
   const [lookingUp, setLookingUp] = useState<boolean>(false);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
   
@@ -252,9 +255,17 @@ export const BarcodeScannerModal: React.FC = () => {
     }
   };
 
-  const startCamera = async () => {
+  const startCamera = async (preferredDeviceId?: string) => {
     setCameraError(null);
     setCameraActive(true);
+
+    // Ensure self-hosted zxing-cpp WASM binary is used
+    prepareZXingModule({
+      overrides: {
+        locateFile: (path: string, prefix: string) =>
+          path.endsWith('.wasm') ? '/wasm/zxing_reader.wasm' : prefix + path,
+      },
+    });
 
     // Wait for <video> element to mount
     setTimeout(async () => {
@@ -265,12 +276,20 @@ export const BarcodeScannerModal: React.FC = () => {
           throw new Error('Camera API unavailable in this browser.');
         }
 
+        const videoConstraint: MediaTrackConstraints = preferredDeviceId
+          ? {
+              deviceId: { exact: preferredDeviceId },
+              width: { min: 640, ideal: 1920 },
+              height: { min: 480, ideal: 1080 },
+            }
+          : {
+              facingMode: { ideal: 'environment' },
+              width: { min: 640, ideal: 1920 },
+              height: { min: 480, ideal: 1080 },
+            };
+
         const stream = await navigator.mediaDevices.getUserMedia({
-          video: {
-            facingMode: { ideal: 'environment' },
-            width: { min: 640, ideal: 1920 },
-            height: { min: 480, ideal: 1080 },
-          },
+          video: videoConstraint,
           audio: false,
         });
         streamRef.current = stream;
@@ -283,8 +302,23 @@ export const BarcodeScannerModal: React.FC = () => {
         videoEl.srcObject = stream;
         await videoEl.play();
 
-        // Apply continuous autofocus & inspect torch/zoom capabilities
         const track = getActiveVideoTrack();
+        const currentDeviceId = track?.getSettings?.().deviceId || null;
+        setActiveCameraId(currentDeviceId);
+
+        // Enumerate rear/available cameras so multi-lens phones can switch lenses
+        if (navigator.mediaDevices?.enumerateDevices) {
+          navigator.mediaDevices
+            .enumerateDevices()
+            .then((devices) => {
+              const cams = devices.filter((d) => d.kind === 'videoinput');
+              const rearCams = cams.filter((d) => !/front|user|facetime/i.test(d.label));
+              setAvailableCameras(rearCams.length > 0 ? rearCams : cams);
+            })
+            .catch(() => {});
+        }
+
+        // Apply continuous autofocus & inspect torch/zoom capabilities
         if (track && typeof track.getCapabilities === 'function') {
           const caps = track.getCapabilities() as any;
           if (Array.isArray(caps.focusMode) && caps.focusMode.includes('continuous')) {
@@ -298,29 +332,10 @@ export const BarcodeScannerModal: React.FC = () => {
           }
         }
 
-        // Prepare native BarcodeDetector (when supported) + full-res Html5Qrcode.scanFile fallback
-        const NativeBarcodeDetector = (window as any).BarcodeDetector;
-        let nativeDetector: any = null;
-        if (NativeBarcodeDetector) {
-          try {
-            nativeDetector = new NativeBarcodeDetector({
-              formats: ['ean_13', 'upc_a', 'code_128'],
-            });
-          } catch {
-            nativeDetector = null;
-          }
-        }
-
-        const scanner = new Html5Qrcode('barcode-photo-scratch', {
-          formatsToSupport: [
-            Html5QrcodeSupportedFormats.EAN_13,
-            Html5QrcodeSupportedFormats.UPC_A,
-            Html5QrcodeSupportedFormats.CODE_128,
-          ],
-          verbose: false,
-          experimentalFeatures: { useBarCodeDetectorIfSupported: true },
+        // Use zxing-cpp WebAssembly BarcodeDetector (handles 360deg rotation, glare, and EAN-13+5)
+        const wasmDetector = new WasmBarcodeDetector({
+          formats: ['ean_13', 'upc_a', 'code_128'],
         });
-        qrCodeScannerRef.current = scanner;
 
         scanLoopActiveRef.current = true;
         let tick = 0;
@@ -330,31 +345,45 @@ export const BarcodeScannerModal: React.FC = () => {
           const v = videoRef.current;
 
           if (v.readyState >= 2 && v.videoWidth > 0) {
-            // 1. Fast native BarcodeDetector directly on live video
-            if (nativeDetector) {
-              try {
-                const barcodes = await nativeDetector.detect(v);
-                for (const b of barcodes) {
-                  if (b?.rawValue && handleDetectedRawBarcode(b.rawValue)) return;
-                }
-              } catch {
-                // Fall through to full-res canvas scanFile
+            try {
+              // 1. Direct full-frame WASM detection on live <video>
+              const barcodes = await wasmDetector.detect(v);
+              for (const b of barcodes) {
+                if (b?.rawValue && handleDetectedRawBarcode(b.rawValue)) return;
               }
-            }
 
-            // 2. Full-resolution canvas + scanFile (same decoder path that works for photos)
-            // Alternate center band and full frame every 4th tick
-            const raw = await decodeVideoFrameViaCanvas(v, scanner, tick % 4 === 3);
-            if (raw && handleDetectedRawBarcode(raw)) return;
+              // 2. Every other tick, also scan a cropped center band via lossless ImageData
+              if (tick % 2 === 1) {
+                if (!canvasRef.current) canvasRef.current = document.createElement('canvas');
+                const c = canvasRef.current;
+                const sw = Math.floor(v.videoWidth * 0.85);
+                const sh = Math.floor(v.videoHeight * 0.5);
+                const sx = Math.floor(v.videoWidth * 0.075);
+                const sy = Math.floor(v.videoHeight * 0.25);
+                c.width = sw;
+                c.height = sh;
+                const ctx = c.getContext('2d', { willReadFrequently: true });
+                if (ctx) {
+                  ctx.drawImage(v, sx, sy, sw, sh, 0, 0, sw, sh);
+                  const imgData = ctx.getImageData(0, 0, sw, sh);
+                  const cropBarcodes = await wasmDetector.detect(imgData);
+                  for (const b of cropBarcodes) {
+                    if (b?.rawValue && handleDetectedRawBarcode(b.rawValue)) return;
+                  }
+                }
+              }
+            } catch {
+              // Ignore transient frame errors
+            }
             tick += 1;
           }
 
           if (scanLoopActiveRef.current) {
-            scanTimerRef.current = window.setTimeout(runScanTick, 220);
+            scanTimerRef.current = window.setTimeout(runScanTick, 140);
           }
         };
 
-        scanTimerRef.current = window.setTimeout(runScanTick, 250);
+        scanTimerRef.current = window.setTimeout(runScanTick, 180);
       } catch (err: any) {
         console.error('Failed to start camera:', err);
         setCameraError(
@@ -364,6 +393,27 @@ export const BarcodeScannerModal: React.FC = () => {
         setCameraActive(false);
       }
     }, 100);
+  };
+
+  const switchCameraLens = () => {
+    if (availableCameras.length <= 1) return;
+    const idx = availableCameras.findIndex((c) => c.deviceId === activeCameraId);
+    const nextCam = availableCameras[(idx + 1) % availableCameras.length];
+    if (nextCam?.deviceId) {
+      startCamera(nextCam.deviceId);
+    }
+  };
+
+  const refocusCamera = () => {
+    const track = getActiveVideoTrack();
+    if (!track || typeof track.getCapabilities !== 'function') return;
+    const caps = track.getCapabilities() as any;
+    if (Array.isArray(caps.focusMode)) {
+      const mode = caps.focusMode.includes('continuous') ? 'continuous' : caps.focusMode[0];
+      if (mode) {
+        track.applyConstraints({ advanced: [{ focusMode: mode } as any] }).catch(() => {});
+      }
+    }
   };
 
   const handlePhotoScan = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -793,7 +843,11 @@ export const BarcodeScannerModal: React.FC = () => {
           {/* Active Camera Viewfinder */}
           {cameraActive ? (
             <div className="space-y-2">
-              <div className="relative w-full rounded-2xl overflow-hidden border border-rule dark:border-rule-dark bg-black shadow-inner h-[260px] flex items-center justify-center">
+              <div
+                onClick={refocusCamera}
+                className="relative w-full rounded-2xl overflow-hidden border border-rule dark:border-rule-dark bg-black shadow-inner h-[260px] flex items-center justify-center cursor-pointer"
+                title="Tap to refocus camera"
+              >
                 <video
                   ref={videoRef}
                   playsInline
@@ -807,13 +861,27 @@ export const BarcodeScannerModal: React.FC = () => {
                     {/* Animated scanning laser line */}
                     <div className="w-full h-0.5 bg-accent/90 shadow-[0_0_10px_rgba(180,83,9,0.9)] absolute top-1/2 -translate-y-1/2 animate-pulse" />
                     <span className="absolute -bottom-6 left-1/2 -translate-x-1/2 text-3xs font-medium text-white/95 bg-black/75 backdrop-blur-xs px-2.5 py-0.5 rounded-full whitespace-nowrap">
-                      Hold 15–20 cm away &bull; Keep barcode horizontal
+                      Any angle &bull; Tap screen to refocus
                     </span>
                   </div>
                 </div>
-                {/* Camera Hardware Controls (Torch & Zoom) */}
-                {(torchSupported || zoomRange) && (
-                  <div className="absolute top-2.5 right-2.5 flex items-center gap-1.5">
+                {/* Camera Hardware Controls (Lens Switch, Torch & Zoom) */}
+                {(torchSupported || zoomRange || availableCameras.length > 1) && (
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className="absolute top-2.5 right-2.5 flex items-center gap-1.5"
+                  >
+                    {availableCameras.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={switchCameraLens}
+                        className="px-2 py-1 rounded-full bg-black/65 text-white text-3xs font-medium flex items-center gap-1 hover:bg-black/85 transition-colors cursor-pointer"
+                        title="Switch rear camera lens (helps if close-up is blurry)"
+                      >
+                        <SwitchCamera size={12} />
+                        <span>Lens</span>
+                      </button>
+                    )}
                     {zoomRange && (
                       <button
                         type="button"
@@ -869,7 +937,7 @@ export const BarcodeScannerModal: React.FC = () => {
             <div className="flex gap-2">
               <button
                 type="button"
-                onClick={startCamera}
+                onClick={() => startCamera()}
                 className="flex-1 py-3 px-4 rounded-xl border border-dashed border-accent/50 dark:border-accent-dark/40 bg-accent-subtle dark:bg-accent-dark-subtle hover:bg-accent/10 flex items-center justify-center gap-2 text-xs font-medium text-accent dark:text-accent-dark transition-all cursor-pointer"
               >
                 <Camera size={16} />
