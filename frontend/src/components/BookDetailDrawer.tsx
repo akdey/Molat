@@ -134,6 +134,8 @@ export const BookDetailDrawer: React.FC = () => {
     loadAlcoves,
     loadBooks,
     addToast,
+    dailyGoal,
+    readingLogs,
   } = useLibraryStore();
 
   const [togglingShare, setTogglingShare] = useState(false);
@@ -172,6 +174,46 @@ export const BookDetailDrawer: React.FC = () => {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [coverModalOpen, setCoverModalOpen] = useState<boolean>(false);
   const [reminderRecord, setReminderRecord] = useState<LendingRecord | null>(null);
+
+  const estimatedFinish = useMemo(() => {
+    if (!selectedBook?.page_count || selectedBook.page_count <= 0) return null;
+    if (status !== 'READING' && status !== 'PAUSED') return null;
+
+    const maxPage = logs.length > 0 ? Math.max(...logs.map((l) => l.end_page || 0)) : 0;
+    const remaining = Math.max(0, selectedBook.page_count - maxPage);
+    if (remaining <= 0) return null;
+
+    let pace = Math.max(1, dailyGoal || 15);
+    let sourceLabel = `${pace} pg/day goal`;
+
+    const bookDays = new Set(logs.map((l) => l.session_date).filter(Boolean));
+    if (bookDays.size >= 2) {
+      const totalBookPages = logs.reduce((sum, l) => sum + (l.pages_read || 0), 0);
+      if (totalBookPages > 0) {
+        pace = Math.max(1, Math.round(totalBookPages / bookDays.size));
+        sourceLabel = `~${pace} pg/day pace`;
+      }
+    } else if (readingLogs.length > 0) {
+      const cutoff = new Date(Date.now() - 14 * 86400000).toISOString().slice(0, 10);
+      const recent = readingLogs.filter((l) => l.session_date >= cutoff && (l.pages_read || 0) > 0);
+      const recentDays = new Set(recent.map((l) => l.session_date));
+      if (recentDays.size >= 2) {
+        const recentPages = recent.reduce((sum, l) => sum + (l.pages_read || 0), 0);
+        pace = Math.max(1, Math.round(recentPages / recentDays.size));
+        sourceLabel = `~${pace} pg/day pace`;
+      }
+    }
+
+    const estDays = Math.ceil(remaining / pace);
+    const finishDt = new Date(Date.now() + estDays * 86400000);
+    const dateLabel = finishDt.toLocaleDateString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      year: finishDt.getFullYear() !== new Date().getFullYear() ? 'numeric' : undefined,
+    });
+
+    return { dateLabel, estDays, remaining, sourceLabel };
+  }, [selectedBook?.page_count, status, logs, readingLogs, dailyGoal]);
 
   useEffect(() => {
     if (selectedBook) {
@@ -832,6 +874,18 @@ export const BookDetailDrawer: React.FC = () => {
                               {selectedBook.page_count ? `${selectedBook.page_count} pages` : '—'}
                             </span>
                           </div>
+
+                          {estimatedFinish && (
+                            <div className="flex justify-between items-center pt-2 gap-2">
+                              <span className="text-ink-muted">Est. Finish</span>
+                              <span className="font-mono text-right text-accent dark:text-accent-dark tabular-nums text-xs">
+                                {estimatedFinish.dateLabel}{' '}
+                                <span className="text-3xs text-ink-muted font-sans">
+                                  (~{estimatedFinish.estDays}d · {estimatedFinish.sourceLabel})
+                                </span>
+                              </span>
+                            </div>
+                          )}
 
                           {selectedBook.community_rating !== undefined && selectedBook.community_rating > 0 && (
                             <div className="flex justify-between items-center pt-2">
