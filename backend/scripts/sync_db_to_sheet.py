@@ -536,8 +536,27 @@ async def sync_db_to_sheet(
                 print(
                     f"  {table_name}: +{len(to_append)} append, ~{len(to_update)} update, -{len(to_delete)} delete"
                 )
-                if dry_run:
+                if dry_run or (not to_append and not to_update and not to_delete):
                     continue
+
+                # Try 1-request-per-table batchSync first; fall back to row-by-row if Code.gs lacks it
+                try:
+                    await post_bridge_action(
+                        client,
+                        bridge_url,
+                        bridge_token,
+                        {
+                            "action": "batchSync",
+                            "table": table_name,
+                            "keyField": key_field,
+                            "updates": [{"keyValue": k, "record": rec} for k, rec in to_update],
+                            "deletes": to_delete,
+                            "appends": to_append,
+                        },
+                    )
+                    continue
+                except RuntimeError as batch_err:
+                    print(f"  [{table_name}] batchSync unavailable ({batch_err}); falling back to row-by-row...")
 
                 for key_val, rec in to_update:
                     await post_bridge_action(
