@@ -113,6 +113,7 @@ export const FocusReadingRoomModal: React.FC = () => {
     return Math.max(0, Math.floor((Date.now() - s.startTime - s.totalPausedMs) / 1000));
   });
   const [countdown, setCountdown] = useState<number>(0);
+  const [countdownMode, setCountdownMode] = useState<'start' | 'resume'>('start');
 
   // Screen Wake Lock state (Defaults to Normal Sleep to prioritize battery saving)
   const [wakeLockSupported, setWakeLockSupported] = useState<boolean>(true);
@@ -223,11 +224,13 @@ export const FocusReadingRoomModal: React.FC = () => {
           if (currentSession.pausedAt) {
             setPausedAt(currentSession.pausedAt);
             setIsRunning(false);
+            setCountdown(0);
             const nowElapsed = Math.floor((currentSession.pausedAt - currentSession.startTime - currentSession.totalPausedMs) / 1000);
             setElapsedSeconds(Math.max(0, nowElapsed));
           } else {
             setIsRunning(true);
             setPausedAt(null);
+            setCountdown(0);
             const nowElapsed = Math.floor((Date.now() - currentSession.startTime - currentSession.totalPausedMs) / 1000);
             setElapsedSeconds(Math.max(0, nowElapsed));
           }
@@ -253,11 +256,13 @@ export const FocusReadingRoomModal: React.FC = () => {
         if (currentSession.pausedAt) {
           setPausedAt(currentSession.pausedAt);
           setIsRunning(false);
+          setCountdown(0);
           const nowElapsed = Math.floor((currentSession.pausedAt - currentSession.startTime - currentSession.totalPausedMs) / 1000);
           setElapsedSeconds(Math.max(0, nowElapsed));
         } else {
           setIsRunning(true);
           setPausedAt(null);
+          setCountdown(0);
           const nowElapsed = Math.floor((Date.now() - currentSession.startTime - currentSession.totalPausedMs) / 1000);
           setElapsedSeconds(Math.max(0, nowElapsed));
         }
@@ -289,6 +294,7 @@ export const FocusReadingRoomModal: React.FC = () => {
     setPausedAt(null);
     setIsRunning(false);
     setElapsedSeconds(0);
+    setCountdownMode('start');
     setCountdown(3);
     setFinishFlowActive(false);
 
@@ -318,6 +324,16 @@ export const FocusReadingRoomModal: React.FC = () => {
   const beginAfterCountdown = () => {
     const now = Date.now();
     setCountdown(0);
+    if (countdownMode === 'resume') {
+      if (pausedAt) {
+        const addedPause = now - pausedAt;
+        setTotalPausedMs((prev) => prev + addedPause);
+      }
+      setPausedAt(null);
+      setIsRunning(true);
+      resumeAmbientSound();
+      return;
+    }
     setSessionStartTime(now);
     setTotalPausedMs(0);
     setPausedAt(null);
@@ -339,7 +355,7 @@ export const FocusReadingRoomModal: React.FC = () => {
 
   // 2. Persist active session to localStorage whenever state changes
   useEffect(() => {
-    if (!focusRoomOpen || !selectedBookId || countdown > 0) return;
+    if (!focusRoomOpen || !selectedBookId || (countdown > 0 && countdownMode === 'start')) return;
 
     const data: StoredFocusSession = {
       bookId: selectedBookId,
@@ -412,14 +428,9 @@ export const FocusReadingRoomModal: React.FC = () => {
       setPausedAt(now);
       pauseAmbientSound();
     } else {
-      // Resume
-      if (pausedAt) {
-        const addedPause = now - pausedAt;
-        setTotalPausedMs((prev) => prev + addedPause);
-      }
-      setPausedAt(null);
-      setIsRunning(true);
-      resumeAmbientSound();
+      // Resume with 3-2-1 countdown (keep pausedAt frozen until countdown ends)
+      setCountdownMode('resume');
+      setCountdown(3);
     }
   };
 
@@ -782,14 +793,22 @@ export const FocusReadingRoomModal: React.FC = () => {
                     </span>
                   </div>
                   <p className="text-xs text-ink-muted">
-                    Timer starts at <span className="font-mono">00:00</span> in {countdown}s...
+                    {countdownMode === 'resume' ? (
+                      <>
+                        Resuming from <span className="font-mono">{formatTimer(elapsedSeconds)}</span> in {countdown}s...
+                      </>
+                    ) : (
+                      <>
+                        Timer starts at <span className="font-mono">00:00</span> in {countdown}s...
+                      </>
+                    )}
                   </p>
                   <button
                     type="button"
                     onClick={beginAfterCountdown}
                     className="px-5 py-2.5 rounded-button bg-accent hover:bg-accent-hover text-white text-xs font-medium cursor-pointer transition-colors min-h-[44px]"
                   >
-                    Start Now
+                    {countdownMode === 'resume' ? 'Resume Now' : 'Start Now'}
                   </button>
                 </div>
               ) : (
