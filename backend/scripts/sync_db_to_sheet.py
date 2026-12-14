@@ -369,7 +369,7 @@ def compute_table_diff(
 async def fetch_sheet_table(
     client: httpx.AsyncClient, bridge_url: str, table_name: str, token: Optional[str]
 ) -> List[Dict[str, Any]]:
-    params = {"action": f"get{table_name}"}
+    params = {"action": f"get{table_name}", "table": table_name}
     if token:
         params["token"] = token
     resp = await client.get(bridge_url, params=params, timeout=45.0, follow_redirects=True)
@@ -440,7 +440,7 @@ async def sync_db_to_sheet(
                     select(BookEntity)
                     .options(selectinload(BookEntity.genres))
                     .where(BookEntity.user_id == resolved_user_id)
-                    .order_by(BookEntity.created_at, BookEntity.title)
+                    .order_by(BookEntity.purchase_date.asc().nullslast(), BookEntity.created_at.asc(), BookEntity.title.asc())
                 )
             ).scalars().all()
 
