@@ -27,14 +27,47 @@ def test_compute_table_diff_matches_sheet_ids_via_uuidv5_and_isbn():
         {"book_id": "new-uuid-book-3", "title": "Brand New Book", "isbn_13": "'9780143426585", "authors": "Author"},
     ]
 
-    to_append, to_update, to_delete, id_map = compute_table_diff(
-        user_id, "book", "book_id", db_books, sheet_books, enable_book_fallback=True
+    to_append, to_update, to_delete, id_map, alias_map = compute_table_diff(
+        user_id, "book", "BOOK", "book_id", db_books, sheet_books, fallback_mode="book"
     )
 
     assert len(to_update) == 1
     assert to_update[0][0] == "BOOK-001"
     assert to_update[0][1]["title"] == "Updated Title"
     assert len(to_append) == 1
-    assert to_append[0]["book_id"] == "new-uuid-book-3"
+    assert to_append[0]["book_id"] == "BOOK-003"
     assert to_delete == ["BOOK-002"]
     assert id_map[uuid_book_1] == "BOOK-001"
+    assert id_map["new-uuid-book-3"] == "BOOK-003"
+    assert alias_map["new-uuid-book-3"] == "BOOK-003"
+
+
+def test_compute_table_diff_dedupes_reading_logs_and_replaces_raw_uuids():
+    user_id = "usr_test_123"
+    book_alias_map = {"raw-book-uuid": "BOOK-001", "BOOK-001": "BOOK-001"}
+
+    sheet_logs = [
+        {"log_id": "LOG-001", "book_id": "raw-book-uuid", "session_date": "2026-12-10", "start_page": 1, "end_page": 20, "duration_minutes": 30},
+        {"log_id": "LOG-002", "book_id": "BOOK-001", "session_date": "2026-12-10", "start_page": 1, "end_page": 20, "duration_minutes": 30},
+        {"log_id": "raw-log-uuid-2", "book_id": "BOOK-001", "session_date": "2026-12-11", "start_page": 21, "end_page": 40, "duration_minutes": 25},
+    ]
+    db_logs = [
+        {"log_id": "db-log-uuid-1", "book_id": "BOOK-001", "session_date": "2026-12-10", "start_page": 1, "end_page": 20, "duration_minutes": 30},
+        {"log_id": "raw-log-uuid-2", "book_id": "BOOK-001", "session_date": "2026-12-11", "start_page": 21, "end_page": 40, "duration_minutes": 25},
+    ]
+
+    to_append, to_update, to_delete, _, _ = compute_table_diff(
+        user_id,
+        "reading_log",
+        "LOG",
+        "log_id",
+        db_logs,
+        sheet_logs,
+        fallback_mode="reading_log",
+        book_alias_map=book_alias_map,
+    )
+
+    assert len(to_append) == 1
+    assert to_append[0]["log_id"] == "LOG-003"
+    assert "LOG-002" in to_delete
+    assert "raw-log-uuid-2" in to_delete
