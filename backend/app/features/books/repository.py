@@ -63,7 +63,15 @@ class BookRepository:
         self.session = session
 
     async def list(self, user_id: str = "owner", force_refresh: bool = False) -> List[Book]:
-        stmt = select(BookEntity).where(BookEntity.user_id == user_id).order_by(BookEntity.title.asc())
+        stmt = (
+            select(BookEntity)
+            .where(BookEntity.user_id == user_id)
+            .order_by(
+                BookEntity.purchase_date.desc().nullslast(),
+                BookEntity.created_at.desc().nullslast(),
+                BookEntity.title.asc(),
+            )
+        )
         result = await self.session.execute(stmt)
         entities = result.scalars().all()
         return [_to_book(e) for e in entities]

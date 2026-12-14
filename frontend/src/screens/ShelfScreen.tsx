@@ -228,7 +228,12 @@ export const ShelfScreen: React.FC<ShelfScreenProps> = ({ onSelectAlcoveBook }) 
         return list.sort((a, b) => (a.publication_year || 9999) - (b.publication_year || 9999));
       case 'default':
       default:
-        return list;
+        return list.sort((a, b) => {
+          const dateA = a.purchase_date || a.created_at || '';
+          const dateB = b.purchase_date || b.created_at || '';
+          if (dateA !== dateB) return dateB.localeCompare(dateA);
+          return a.title.localeCompare(b.title);
+        });
     }
   }, [filteredBooks, sortBy]);
 
