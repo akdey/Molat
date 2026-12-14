@@ -21,6 +21,7 @@ Usage:
 import argparse
 import asyncio
 import os
+import re
 import sys
 import uuid
 from pathlib import Path
@@ -192,24 +193,108 @@ def build_lending_row(
     )
 
 
+def _norm_date(val: Any) -> str:
+    s = _norm_str(val)
+    return s[:10] if len(s) >= 10 else s
+
+
+def _norm_num(val: Any) -> str:
+    s = _norm_str(val)
+    if not s:
+        return ""
+    try:
+        f = float(s)
+        return str(int(f)) if f.is_integer() else str(f)
+    except (TypeError, ValueError):
+        return s
+
+
+def _is_pretty_id(val: str, sheet_prefix: str) -> bool:
+    return bool(re.match(rf"^{re.escape(sheet_prefix)}-\d+$", val.strip(), re.IGNORECASE))
+
+
+def _make_id_generator(sheet_rows: List[Dict[str, Any]], key_field: str, sheet_prefix: str):
+    max_num = 0
+    pattern = re.compile(rf"^{re.escape(sheet_prefix)}-(\d+)$", re.IGNORECASE)
+    for row in sheet_rows:
+        m = pattern.match(_norm_str(row.get(key_field)))
+        if m:
+            max_num = max(max_num, int(m.group(1)))
+
+    def next_id() -> str:
+        nonlocal max_num
+        max_num += 1
+        return f"{sheet_prefix}-{max_num:03d}"
+
+    return next_id
+
+
+def _row_fallback_keys(
+    row: Dict[str, Any],
+    fallback_mode: Optional[str],
+    book_alias_map: Optional[Dict[str, str]] = None,
+) -> List[Tuple[Any, ...]]:
+    keys: List[Tuple[Any, ...]] = []
+    if fallback_mode == "book":
+        i13 = _norm_isbn(row.get("isbn_13"))
+        i10 = _norm_isbn(row.get("isbn_10"))
+        if i13:
+            keys.append(("isbn13", i13))
+        if i10:
+            keys.append(("isbn10", i10))
+        title = _norm_str(row.get("title")).lower()
+        authors = _norm_str(row.get("authors")).lower()
+        if title:
+            keys.append(("ta", title, authors))
+    elif fallback_mode == "reading_log":
+        raw_bid = _norm_str(row.get("book_id"))
+        bid = book_alias_map.get(raw_bid, raw_bid) if book_alias_map else raw_bid
+        sdate = _norm_date(row.get("session_date"))
+        sp = _norm_num(row.get("start_page"))
+        ep = _norm_num(row.get("end_page"))
+        dur = _norm_num(row.get("duration_minutes"))
+        if bid and sdate:
+            keys.append(("log", bid, sdate, sp, ep, dur))
+    elif fallback_mode == "wishlist":
+        i13 = _norm_isbn(row.get("isbn_13"))
+        if i13:
+            keys.append(("isbn13", i13))
+        title = _norm_str(row.get("title")).lower()
+        authors = _norm_str(row.get("authors")).lower()
+        if title:
+            keys.append(("ta", title, authors))
+    elif fallback_mode == "lending":
+        raw_bid = _norm_str(row.get("book_id"))
+        bid = book_alias_map.get(raw_bid, raw_bid) if book_alias_map else raw_bid
+        borrower = _norm_str(row.get("borrower_name")).lower()
+        ldate = _norm_date(row.get("lent_date"))
+        if bid and borrower and ldate:
+            keys.append(("lend", bid, borrower, ldate))
+    return keys
+
+
 def compute_table_diff(
     user_id: str,
     prefix: str,
+    sheet_prefix: str,
     key_field: str,
     db_rows: List[Dict[str, Any]],
     sheet_rows: List[Dict[str, Any]],
-    enable_book_fallback: bool = False,
-) -> Tuple[List[Dict[str, Any]], List[Tuple[str, Dict[str, Any]]], List[str], Dict[str, str]]:
+    fallback_mode: Optional[str] = None,
+    book_alias_map: Optional[Dict[str, str]] = None,
+) -> Tuple[List[Dict[str, Any]], List[Tuple[str, Dict[str, Any]]], List[str], Dict[str, str], Dict[str, str]]:
     """
     Match DB rows against existing Google Sheet rows even when Sheet uses BOOK-001
-    and DB uses UUIDv5 / UUIDv4.
+    and DB uses UUIDv5 / UUIDv4, standardize all Sheet IDs to {sheet_prefix}-NNN,
+    and deduplicate repeated rows.
 
-    Returns: (to_append, to_update[(sheet_key, record)], to_delete[sheet_key], db_id_to_sheet_id)
+    Returns: (to_append, to_update[(sheet_key, record)], to_delete[sheet_key], db_id_to_sheet_id, sheet_alias_map)
     """
+    next_pretty_id = _make_id_generator(sheet_rows, key_field, sheet_prefix)
+
     sheet_by_exact: Dict[str, Dict[str, Any]] = {}
     sheet_by_uuidv5: Dict[str, Tuple[str, Dict[str, Any]]] = {}
-    sheet_by_isbn13: Dict[str, Tuple[str, Dict[str, Any]]] = {}
-    sheet_by_title_author: Dict[Tuple[str, str], Tuple[str, Dict[str, Any]]] = {}
+    sheet_by_fallback: Dict[Tuple[Any, ...], List[Tuple[str, Dict[str, Any]]]] = {}
 
     for row in sheet_rows:
         raw_id = _norm_str(row.get(key_field))
@@ -217,19 +302,15 @@ def compute_table_diff(
             continue
         sheet_by_exact[raw_id] = row
         sheet_by_uuidv5[to_uuid(user_id, prefix, raw_id)] = (raw_id, row)
-        if enable_book_fallback:
-            isbn13 = _norm_isbn(row.get("isbn_13"))
-            if isbn13:
-                sheet_by_isbn13[isbn13] = (raw_id, row)
-            title = _norm_str(row.get("title")).lower()
-            authors = _norm_str(row.get("authors")).lower()
-            if title:
-                sheet_by_title_author[(title, authors)] = (raw_id, row)
+        for fk in _row_fallback_keys(row, fallback_mode, book_alias_map):
+            sheet_by_fallback.setdefault(fk, []).append((raw_id, row))
 
     matched_sheet_keys = set()
     db_id_to_sheet_id: Dict[str, str] = {}
+    sheet_alias_map: Dict[str, str] = {}
     to_append: List[Dict[str, Any]] = []
     to_update: List[Tuple[str, Dict[str, Any]]] = []
+    extra_deletes: List[str] = []
 
     for db_row in db_rows:
         db_id = _norm_str(db_row[key_field])
@@ -241,31 +322,48 @@ def compute_table_diff(
             matched_sheet_row = sheet_by_exact[db_id]
         elif db_id in sheet_by_uuidv5 and sheet_by_uuidv5[db_id][0] not in matched_sheet_keys:
             matched_key, matched_sheet_row = sheet_by_uuidv5[db_id]
-        elif enable_book_fallback:
-            isbn13 = _norm_isbn(db_row.get("isbn_13"))
-            if isbn13 and isbn13 in sheet_by_isbn13 and sheet_by_isbn13[isbn13][0] not in matched_sheet_keys:
-                matched_key, matched_sheet_row = sheet_by_isbn13[isbn13]
-            else:
-                ta = (_norm_str(db_row.get("title")).lower(), _norm_str(db_row.get("authors")).lower())
-                if ta[0] and ta in sheet_by_title_author and sheet_by_title_author[ta][0] not in matched_sheet_keys:
-                    matched_key, matched_sheet_row = sheet_by_title_author[ta]
+        elif fallback_mode:
+            for fk in _row_fallback_keys(db_row, fallback_mode, book_alias_map):
+                candidates = sheet_by_fallback.get(fk, [])
+                # Prefer a row that already has a pretty ID (e.g. BOOK-001 / LOG-001)
+                pretty_hit = next(
+                    ((k, r) for k, r in candidates if k not in matched_sheet_keys and _is_pretty_id(k, sheet_prefix)),
+                    None,
+                )
+                any_hit = pretty_hit or next(((k, r) for k, r in candidates if k not in matched_sheet_keys), None)
+                if any_hit:
+                    matched_key, matched_sheet_row = any_hit
+                    break
 
         if matched_key and matched_sheet_row is not None:
             matched_sheet_keys.add(matched_key)
-            db_id_to_sheet_id[db_id] = matched_key
-            update_payload = {**db_row, key_field: matched_key}
-            if records_differ(matched_sheet_row, update_payload, key_field):
-                to_update.append((matched_key, update_payload))
+            if _is_pretty_id(matched_key, sheet_prefix):
+                db_id_to_sheet_id[db_id] = matched_key
+                sheet_alias_map[matched_key] = matched_key
+                sheet_alias_map[db_id] = matched_key
+                update_payload = {**db_row, key_field: matched_key}
+                if records_differ(matched_sheet_row, update_payload, key_field):
+                    to_update.append((matched_key, update_payload))
+            else:
+                # Replace raw UUID in Sheet with standardized PREFIX-NNN nomenclature
+                pretty_id = next_pretty_id()
+                db_id_to_sheet_id[db_id] = pretty_id
+                sheet_alias_map[matched_key] = pretty_id
+                sheet_alias_map[db_id] = pretty_id
+                extra_deletes.append(matched_key)
+                to_append.append({**db_row, key_field: pretty_id})
         else:
-            db_id_to_sheet_id[db_id] = db_id
-            to_append.append(db_row)
+            pretty_id = next_pretty_id()
+            db_id_to_sheet_id[db_id] = pretty_id
+            sheet_alias_map[db_id] = pretty_id
+            to_append.append({**db_row, key_field: pretty_id})
 
-    to_delete = [
+    to_delete = extra_deletes + [
         _norm_str(r.get(key_field))
         for r in sheet_rows
         if _norm_str(r.get(key_field)) and _norm_str(r.get(key_field)) not in matched_sheet_keys
     ]
-    return to_append, to_update, to_delete, db_id_to_sheet_id
+    return to_append, to_update, to_delete, db_id_to_sheet_id, sheet_alias_map
 
 
 async def fetch_sheet_table(
@@ -374,8 +472,14 @@ async def sync_db_to_sheet(
             # 1. Books first (produces db_book_id -> sheet_book_id map)
             sheet_books = await fetch_sheet_table(client, bridge_url, "Books", bridge_token)
             db_book_rows = [build_book_row(b) for b in books]
-            b_app, b_upd, b_del, book_id_map = compute_table_diff(
-                resolved_user_id, "book", "book_id", db_book_rows, sheet_books, enable_book_fallback=True
+            b_app, b_upd, b_del, book_id_map, book_alias_map = compute_table_diff(
+                resolved_user_id,
+                "book",
+                "BOOK",
+                "book_id",
+                db_book_rows,
+                sheet_books,
+                fallback_mode="book",
             )
 
             tables = [
@@ -386,9 +490,12 @@ async def sync_db_to_sheet(
                     *compute_table_diff(
                         resolved_user_id,
                         "reading_log",
+                        "LOG",
                         "log_id",
                         [build_reading_log_row(l, book_id_map) for l in logs],
                         await fetch_sheet_table(client, bridge_url, "Reading_Logs", bridge_token),
+                        fallback_mode="reading_log",
+                        book_alias_map=book_alias_map,
                     )[:3],
                 ),
                 (
@@ -397,9 +504,11 @@ async def sync_db_to_sheet(
                     *compute_table_diff(
                         resolved_user_id,
                         "wishlist",
+                        "WISH",
                         "wishlist_id",
                         [build_wishlist_row(w) for w in wishlist],
                         await fetch_sheet_table(client, bridge_url, "Wishlist", bridge_token),
+                        fallback_mode="wishlist",
                     )[:3],
                 ),
                 (
@@ -408,9 +517,12 @@ async def sync_db_to_sheet(
                     *compute_table_diff(
                         resolved_user_id,
                         "lending",
+                        "LEND",
                         "lending_id",
                         [build_lending_row(r, book_id_map) for r in lending],
                         await fetch_sheet_table(client, bridge_url, "Lending", bridge_token),
+                        fallback_mode="lending",
+                        book_alias_map=book_alias_map,
                     )[:3],
                 ),
             ]
@@ -440,13 +552,6 @@ async def sync_db_to_sheet(
                             "record": rec,
                         },
                     )
-                for rec in to_append:
-                    await post_bridge_action(
-                        client,
-                        bridge_url,
-                        bridge_token,
-                        {"action": "append", "table": table_name, "record": rec},
-                    )
                 for key_val in to_delete:
                     await post_bridge_action(
                         client,
@@ -458,6 +563,13 @@ async def sync_db_to_sheet(
                             "keyField": key_field,
                             "keyValue": key_val,
                         },
+                    )
+                for rec in to_append:
+                    await post_bridge_action(
+                        client,
+                        bridge_url,
+                        bridge_token,
+                        {"action": "append", "table": table_name, "record": rec},
                     )
 
         return summary
