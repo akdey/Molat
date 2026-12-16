@@ -766,8 +766,15 @@ export const useLibraryStore = create<LibraryState>((set, get) => {
   updateBookDetails: async (bookId, updates) => {
     const token = get().authToken;
     const updated = await updateBook(bookId, updates, token || undefined);
+    set((state) => {
+      const nextBooks = state.books.map((b) => (b.book_id === bookId ? updated : b));
+      writeBooksCache(state.authUser, nextBooks, state.portfolio);
+      return {
+        books: nextBooks,
+        selectedBook: state.selectedBook?.book_id === bookId ? updated : state.selectedBook,
+      };
+    });
     get().addToast(`Updated details for "${updated.title}"`, 'success');
-    await get().loadBooks(true);
   },
 
   triggerCoverEnrichment: async () => {

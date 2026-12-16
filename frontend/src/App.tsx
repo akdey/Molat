@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef } from 'react';
+import { useEffect, useState, useRef, Suspense, lazy } from 'react';
 import { useLibraryStore } from './store/useLibraryStore';
 import { verifyEmailLinkToken, joinAlcove } from './api/client';
 import type { AlcoveBookItem } from './types/book';
@@ -6,23 +6,29 @@ import type { AlcoveBookItem } from './types/book';
 import { AppShell } from './layouts/AppShell';
 import { TabRouter } from './layouts/TabRouter';
 import { AuthScreen } from './components/AuthScreen';
-import { BookDetailDrawer } from './components/BookDetailDrawer';
-import { QuickLogModal } from './components/QuickLogModal';
-import { FocusReadingRoomModal } from './components/FocusReadingRoomModal';
-import { BarcodeScannerModal } from './components/BarcodeScannerModal';
-import { LendBookDrawer } from './components/LendBookDrawer';
-import { PickNextReadModal } from './components/PickNextReadModal';
 import { ToastContainer } from './components/ToastContainer';
-import { EmailVerificationModal } from './components/EmailVerificationModal';
-import { AlcoveBookDrawer } from './components/AlcoveBookDrawer';
+
+const BookDetailDrawer = lazy(() => import('./components/BookDetailDrawer').then((m) => ({ default: m.BookDetailDrawer })));
+const QuickLogModal = lazy(() => import('./components/QuickLogModal').then((m) => ({ default: m.QuickLogModal })));
+const FocusReadingRoomModal = lazy(() => import('./components/FocusReadingRoomModal').then((m) => ({ default: m.FocusReadingRoomModal })));
+const BarcodeScannerModal = lazy(() => import('./components/BarcodeScannerModal').then((m) => ({ default: m.BarcodeScannerModal })));
+const LendBookDrawer = lazy(() => import('./components/LendBookDrawer').then((m) => ({ default: m.LendBookDrawer })));
+const PickNextReadModal = lazy(() => import('./components/PickNextReadModal').then((m) => ({ default: m.PickNextReadModal })));
+const EmailVerificationModal = lazy(() => import('./components/EmailVerificationModal').then((m) => ({ default: m.EmailVerificationModal })));
+const AlcoveBookDrawer = lazy(() => import('./components/AlcoveBookDrawer').then((m) => ({ default: m.AlcoveBookDrawer })));
 
 export default function App() {
   const {
     books,
     activeTab,
     setActiveTab,
+    selectedBook,
     setSelectedBook,
+    quickLogOpen,
     openQuickLog,
+    focusRoomOpen,
+    scannerOpen,
+    lendingModalOpen,
     pickNextModalOpen,
     setPickNextModalOpen,
     updateBookDetails,
@@ -56,11 +62,10 @@ export default function App() {
 
   useEffect(() => {
     const targetY = scrollPositions.current[activeTab] ?? 0;
-    window.scrollTo({ top: targetY, behavior: 'instant' });
-    const timer = setTimeout(() => {
+    const raf = requestAnimationFrame(() => {
       window.scrollTo({ top: targetY, behavior: 'instant' });
-    }, 20);
-    return () => clearTimeout(timer);
+    });
+    return () => cancelAnimationFrame(raf);
   }, [activeTab]);
 
   useEffect(() => {
@@ -141,29 +146,37 @@ export default function App() {
         />
       </AppShell>
 
-      {/* Global Modals & Drawers */}
-      <BookDetailDrawer />
-      <QuickLogModal />
-      <FocusReadingRoomModal />
-      <BarcodeScannerModal />
-      <LendBookDrawer />
-      <PickNextReadModal
-        isOpen={pickNextModalOpen}
-        onClose={() => setPickNextModalOpen(false)}
-        books={books}
-        onStartReading={async (book) => {
-          try {
-            await updateBookDetails(book.book_id, { reading_status: 'READING' });
-            openQuickLog(book);
-          } catch (err) {
-            console.error('Failed to transition book to reading:', err);
-          }
-        }}
-        onOpenDetails={(book) => setSelectedBook(book)}
-      />
+      {/* Global Modals & Drawers (Lazy-loaded on demand) */}
+      <Suspense fallback={null}>
+        {selectedBook && <BookDetailDrawer />}
+        {quickLogOpen && <QuickLogModal />}
+        {focusRoomOpen && <FocusReadingRoomModal />}
+        {scannerOpen && <BarcodeScannerModal />}
+        {lendingModalOpen && <LendBookDrawer />}
+        {pickNextModalOpen && (
+          <PickNextReadModal
+            isOpen={pickNextModalOpen}
+            onClose={() => setPickNextModalOpen(false)}
+            books={books}
+            onStartReading={async (book) => {
+              try {
+                await updateBookDetails(book.book_id, { reading_status: 'READING' });
+                openQuickLog(book);
+              } catch (err) {
+                console.error('Failed to transition book to reading:', err);
+              }
+            }}
+            onOpenDetails={(book) => setSelectedBook(book)}
+          />
+        )}
+        {verifyEmailModalOpen && (
+          <EmailVerificationModal isOpen={verifyEmailModalOpen} onClose={() => setVerifyEmailModalOpen(false)} />
+        )}
+        {selectedAlcoveBook && (
+          <AlcoveBookDrawer book={selectedAlcoveBook} onClose={() => setSelectedAlcoveBook(null)} />
+        )}
+      </Suspense>
       <ToastContainer />
-      <EmailVerificationModal isOpen={verifyEmailModalOpen} onClose={() => setVerifyEmailModalOpen(false)} />
-      <AlcoveBookDrawer book={selectedAlcoveBook} onClose={() => setSelectedAlcoveBook(null)} />
     </>
   );
 }
