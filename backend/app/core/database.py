@@ -110,10 +110,30 @@ class DatabaseManager:
             import app.features.notifications.entity  # noqa
             import app.features.adda.entity  # noqa
 
-            async with self.engine.begin() as conn:
-                await conn.run_sync(Base.metadata.create_all)
+            # Fast, lock-free schema check: skip create_all on Postgres if all tables already exist
+            if "postgresql" in clean_url:
+                from sqlalchemy import text
+                existing_tables = set()
+                try:
+                    async with self.engine.connect() as conn:
+                        tbl_rows = (
+                            await conn.execute(
+                                text("SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'")
+                            )
+                        ).fetchall()
+                        existing_tables = {r[0] for r in tbl_rows}
+                except Exception:
+                    existing_tables = set()
 
-            # Fast, lock-free schema check: only run ALTER TABLE if columns are actually missing
+                expected_tables = set(Base.metadata.tables.keys())
+                if not expected_tables.issubset(existing_tables):
+                    async with self.engine.begin() as conn:
+                        await conn.run_sync(Base.metadata.create_all)
+            else:
+                async with self.engine.begin() as conn:
+                    await conn.run_sync(Base.metadata.create_all)
+
+            # Fast, lock-free column check: only run ALTER TABLE if columns are actually missing
             if "postgresql" in clean_url:
                 from sqlalchemy import text
                 try:

@@ -517,15 +517,13 @@ export const useLibraryStore = create<LibraryState>((set, get) => {
       set({ loading: true, error: null });
     }
     try {
-      const [bookRes, streakRes, wishRes, lendRes, settingsRes, userRes, logsRes, alcoveRes, notifRes] = await Promise.allSettled([
+      // Phase 1: Core data needed for initial Home / Shelf / Streak render
+      const [bookRes, streakRes, settingsRes, userRes, logsRes, notifRes] = await Promise.allSettled([
         fetchBooks(forceRefresh),
         fetchStreakSummary(get().dailyGoal),
-        fetchWishlist(),
-        fetchLendingRecords(undefined, forceRefresh),
         fetchSettings(),
         fetchCurrentUser(),
         fetchReadingLogs(),
-        fetchAlcoveOverview(),
         fetchNotifications(),
       ]);
 
@@ -576,11 +574,8 @@ export const useLibraryStore = create<LibraryState>((set, get) => {
       set((state) => ({
         books: bookRes.status === 'fulfilled' ? bookRes.value.books : state.books,
         portfolio: bookRes.status === 'fulfilled' ? bookRes.value.portfolio : state.portfolio,
-        streakSummary: streakRes.status === 'fulfilled' ? streakRes.value : null,
-        wishlist: wishRes.status === 'fulfilled' ? wishRes.value : [],
-        lendingRecords: lendRes.status === 'fulfilled' ? lendRes.value : [],
-        readingLogs: logsRes.status === 'fulfilled' ? logsRes.value : [],
-        alcoveOverview: alcoveRes.status === 'fulfilled' ? alcoveRes.value : state.alcoveOverview,
+        streakSummary: streakRes.status === 'fulfilled' ? streakRes.value : state.streakSummary,
+        readingLogs: logsRes.status === 'fulfilled' ? logsRes.value : state.readingLogs,
         notifications: notifRes.status === 'fulfilled' ? notifRes.value.notifications : state.notifications,
         unreadNotificationCount: notifRes.status === 'fulfilled' ? notifRes.value.unread_count : state.unreadNotificationCount,
         dailyGoal: loadedGoal,
@@ -590,12 +585,18 @@ export const useLibraryStore = create<LibraryState>((set, get) => {
         refreshing: false,
       }));
 
-      if (notifRes.status === 'fulfilled' && notifRes.value) {
-        set({
-          notifications: notifRes.value.notifications,
-          unreadNotificationCount: notifRes.value.unread_count,
-        });
-      }
+      // Phase 2: Secondary tabs (wishlist, lending, alcoves) staggered after core paint
+      Promise.allSettled([
+        fetchWishlist(),
+        fetchLendingRecords(undefined, forceRefresh),
+        fetchAlcoveOverview(),
+      ]).then(([wishRes, lendRes, alcoveRes]) => {
+        set((state) => ({
+          wishlist: wishRes.status === 'fulfilled' ? wishRes.value : state.wishlist,
+          lendingRecords: lendRes.status === 'fulfilled' ? lendRes.value : state.lendingRecords,
+          alcoveOverview: alcoveRes.status === 'fulfilled' ? alcoveRes.value : state.alcoveOverview,
+        }));
+      });
 
       if (forceRefresh) {
         get().addToast('Catalogue refreshed', 'success');

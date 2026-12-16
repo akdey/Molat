@@ -8,6 +8,7 @@ const API_BASE = `${RAW_BASE}/api/v1`;
 export interface ApiFetchOptions extends RequestInit {
   token?: string;
   skipAuth?: boolean;
+  timeoutMs?: number;
 }
 
 type NetworkListener = (inFlightCount: number) => void;
@@ -55,12 +56,26 @@ export async function apiFetch<T>(endpoint: string, options: ApiFetchOptions = {
     }
   }
 
-  // 3. Execution
+  // 3. Execution with timeout guard
   notifyNetwork(1);
+  const timeoutMs = options.timeoutMs ?? 20000;
+  const controller = !options.signal && timeoutMs > 0 ? new AbortController() : null;
+  const timeoutId = controller ? window.setTimeout(() => controller.abort(), timeoutMs) : null;
+
   let res: Response;
   try {
-    res = await fetch(url, { ...options, headers });
+    res = await fetch(url, {
+      ...options,
+      headers,
+      signal: options.signal ?? controller?.signal,
+    });
+  } catch (err: any) {
+    if (err?.name === 'AbortError') {
+      throw new Error('Request timed out — the server may be waking up. Please try again.');
+    }
+    throw err;
   } finally {
+    if (timeoutId !== null) window.clearTimeout(timeoutId);
     notifyNetwork(-1);
   }
 
