@@ -21,6 +21,7 @@ import {
   Waves,
   Trees,
   Wind,
+  Star,
 } from 'lucide-react';
 import { useLibraryStore } from '../store/useLibraryStore';
 import { fetchReadingLogs } from '../api/client';
@@ -142,6 +143,9 @@ export const FocusReadingRoomModal: React.FC = () => {
   const [isEstimatedEnd, setIsEstimatedEnd] = useState(false);
   const [estimatedPaceMpp, setEstimatedPaceMpp] = useState<number | null>(null);
   const [sessionNote, setSessionNote] = useState<string>('');
+  const [finishedBook, setFinishedBook] = useState<boolean>(false);
+  const [rating, setRating] = useState<number>(5);
+  const [finishTouched, setFinishTouched] = useState<boolean>(false);
   const [finishFlowActive, setFinishFlowActive] = useState<boolean>(false);
   const formatIstDate = (ms: number): string =>
     new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date(ms));
@@ -533,8 +537,19 @@ export const FocusReadingRoomModal: React.FC = () => {
         .catch(() => {});
     }
     setSelectedSessionDate(formatIstDate(sessionStartTime || Date.now()));
+    setFinishTouched(false);
+    setRating(5);
+    setFinishedBook(false);
     setFinishFlowActive(true);
   };
+
+  // Auto-suggest "I finished this book" when endPage reaches page_count
+  useEffect(() => {
+    if (!finishFlowActive || finishTouched) return;
+    if (currentBook?.page_count && currentBook.page_count > 0) {
+      setFinishedBook(endPage >= currentBook.page_count);
+    }
+  }, [finishFlowActive, finishTouched, endPage, currentBook?.page_count]);
 
   // Deterministic Page Calculation (Inclusive page counting: start to end)
   const pagesRead = endPage >= startPage ? (endPage - startPage) + 1 : 0;
@@ -587,16 +602,22 @@ export const FocusReadingRoomModal: React.FC = () => {
         duration_minutes: sessionMinutes,
         session_note: sessionNote.trim() || `Focus Reading Session (${formatTimer(elapsedSeconds)})`,
         session_date: selectedSessionDate,
+        finished_book: finishedBook,
+        rating: finishedBook ? rating : undefined,
       });
 
       // Clear persisted session from localStorage
       localStorage.removeItem(STORAGE_KEY);
       setHasActiveFocusTimer(false);
-      setHasActiveFocusTimer(false);
       stopAmbientSound();
       releaseWakeLock();
       closeFocusRoom();
-      addToast(`Logged ${pagesRead} pages in ${sessionMinutes}m to your ledger!`, 'success');
+      addToast(
+        finishedBook
+          ? `Finished "${currentBook?.title || 'book'}" (${rating}/5★) — logged ${pagesRead} pages!`
+          : `Logged ${pagesRead} pages in ${sessionMinutes}m to your ledger!`,
+        'success'
+      );
     } catch (err: any) {
       setErrorMsg(err.message || 'Failed to record session');
     } finally {
@@ -1096,6 +1117,52 @@ export const FocusReadingRoomModal: React.FC = () => {
                       placeholder="e.g. Chapter 4 finished, dramatic plot twist!"
                       className="w-full p-2.5 rounded-xl border border-rule dark:border-rule-dark bg-canvas dark:bg-canvas-dark text-xs focus:outline-none focus:border-accent"
                     />
+                  </div>
+
+                  {/* Finished Book Toggle + Star Rating */}
+                  <div className="pt-2 border-t border-rule/60 dark:border-rule-dark/60 space-y-2.5">
+                    <label className="flex items-center gap-2 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={finishedBook}
+                        onChange={(e) => {
+                          setFinishTouched(true);
+                          setFinishedBook(e.target.checked);
+                        }}
+                        className="w-3.5 h-3.5 rounded text-accent focus:ring-accent accent-accent"
+                      />
+                      <span className="text-xs font-medium text-ink dark:text-ink-dark">
+                        I finished this book! (Mark as Completed)
+                      </span>
+                    </label>
+
+                    {finishedBook && (
+                      <div className="p-2.5 rounded-xl bg-canvas dark:bg-canvas-dark border border-rule dark:border-rule-dark space-y-1 animate-fade-in">
+                        <span className="text-3xs uppercase tracking-wider font-medium text-ink-muted block">
+                          Book Rating
+                        </span>
+                        <div className="flex items-center gap-1">
+                          {[1, 2, 3, 4, 5].map((star) => (
+                            <button
+                              type="button"
+                              key={star}
+                              onClick={() => setRating(star)}
+                              className="p-1 hover:scale-110 transition-transform cursor-pointer"
+                            >
+                              <Star
+                                size={17}
+                                className={
+                                  star <= rating
+                                    ? 'text-amber-500 fill-amber-500'
+                                    : 'text-stone-300 dark:text-stone-600'
+                                }
+                              />
+                            </button>
+                          ))}
+                          <span className="text-xs font-mono ml-2 text-ink-muted">{rating}/5</span>
+                        </div>
+                      </div>
+                    )}
                   </div>
 
                   {errorMsg && (
