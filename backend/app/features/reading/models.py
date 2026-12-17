@@ -1,6 +1,10 @@
 # backend/app/features/reading/models.py
+from datetime import date, datetime
 from typing import Optional, List, Dict
-from pydantic import BaseModel, Field, model_validator
+from zoneinfo import ZoneInfo
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+IST = ZoneInfo("Asia/Kolkata")
 
 READING_LOGS_COLUMNS = [
     "log_id", "book_id", "session_date", "start_page", "end_page",
@@ -18,6 +22,26 @@ class ReadingLogCreate(BaseModel):
     session_note: Optional[str] = None
     finished_book: Optional[bool] = False
     rating: Optional[int] = Field(None, ge=1, le=5)
+
+    @field_validator("session_date")
+    @classmethod
+    def validate_session_date(cls, v: Optional[str]) -> Optional[str]:
+        if v is None or v == "":
+            return None
+        s = v.strip()
+        try:
+            if len(s) == 10:
+                parsed = date.fromisoformat(s)
+            else:
+                dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+                if dt.tzinfo is not None:
+                    dt = dt.astimezone(IST)
+                parsed = dt.date()
+        except ValueError:
+            raise ValueError("session_date must be a valid YYYY-MM-DD or ISO datetime string")
+        if parsed < date(1970, 1, 1):
+            raise ValueError("session_date cannot be earlier than 1970-01-01")
+        return parsed.strftime("%Y-%m-%d")
 
     @model_validator(mode="after")
     def validate_page_range(self) -> "ReadingLogCreate":

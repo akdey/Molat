@@ -14,6 +14,8 @@ export const FinancialTable: React.FC<FinancialTableProps> = ({ books }) => {
   const completedCount = books.filter((b) => b.reading_status === 'COMPLETED').length;
   const readingCount = books.filter((b) => b.reading_status === 'READING').length;
   const unreadCount = books.filter((b) => b.reading_status === 'UNREAD').length;
+  const pausedCount = books.filter((b) => b.reading_status === 'PAUSED').length;
+  const abandonedCount = books.filter((b) => b.reading_status === 'ABANDONED').length;
 
   return (
     <div className="rounded-2xl border border-rule dark:border-rule-dark bg-surface-raised dark:bg-surface-dark-raised overflow-hidden shadow-sm">
@@ -117,6 +119,8 @@ export const FinancialTable: React.FC<FinancialTableProps> = ({ books }) => {
                   {readingCount} Reading
                 </span>{' '}
                 &bull; {unreadCount} To Read
+                {pausedCount > 0 && <> &bull; {pausedCount} Paused</>}
+                {abandonedCount > 0 && <> &bull; {abandonedCount} Abandoned</>}
               </td>
             </tr>
           </tfoot>

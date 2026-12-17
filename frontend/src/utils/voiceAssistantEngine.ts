@@ -82,8 +82,10 @@ export function fuzzyMatchBook(speech: string, books: Book[]): { book: Book; sco
     const normTitle = normalizeText(book.title);
     if (!normTitle) continue;
 
-    // 1. Direct exact or substring match
-    if (normalizedSpeech.includes(normTitle)) {
+    // 1. Direct exact or word-boundary match
+    const escaped = normTitle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const boundaryRe = new RegExp(`(^|\\s)${escaped}(\\s|$)`);
+    if (boundaryRe.test(normalizedSpeech)) {
       const score = 1.0 + (normTitle.length / 100);
       if (score > highestScore) {
         highestScore = score;
@@ -200,13 +202,11 @@ export function processVoiceAssistantCommand(
     };
   }
 
-  // 3. START FOCUS READING SESSION ("start focus timer", "focus timer", "focus timmer", "focus on Dune", "start timer", "reading room")
+  // 3. START FOCUS READING SESSION ("start focus timer", "focus timer", "focus on Dune", "start timer", "reading room")
   const hasFocusOrTimer =
-    lower.includes('focus') ||
-    lower.includes('timer') ||
-    lower.includes('timmer') ||
-    lower.includes('stopwatch') ||
-    lower.includes('reading room');
+    /\b(start|open|launch|begin)\s+(focus|timer|timmer|stopwatch|reading\s+room)\b/i.test(lower) ||
+    /\b(focus\s+(timer|timmer|room|mode|session|on)|reading\s+room|stopwatch)\b/i.test(lower) ||
+    /^(focus|timer|timmer)$/i.test(lower.trim());
 
   const hasPageNumbers =
     lower.includes('page') ||
@@ -214,7 +214,7 @@ export function processVoiceAssistantCommand(
     /\b\d+\s*(to|-)\s*\d+\b/.test(lower);
 
   if (
-    hasFocusOrTimer ||
+    (hasFocusOrTimer && !hasPageNumbers) ||
     (lower.startsWith('start reading') && !hasPageNumbers) ||
     (lower.startsWith('start session') && !hasPageNumbers)
   ) {
@@ -259,7 +259,10 @@ export function processVoiceAssistantCommand(
     lower.startsWith('locate') ||
     lower.includes('which shelf')
   ) {
-    const match = fuzzyMatchBook(speech, context.books);
+    const cleanLocateSpeech = speech
+      .replace(/^(where\s+is|where's|find|locate|which\s+shelf(\s+is)?)\s+/i, '')
+      .trim();
+    const match = fuzzyMatchBook(cleanLocateSpeech || speech, context.books);
     if (match) {
       const b = match.book;
       const loc = b.location || 'Home Shelf';
@@ -273,11 +276,21 @@ export function processVoiceAssistantCommand(
         spokenReply: `"${b.title}" is located on ${loc}. Its current status is ${status}.`,
       };
     }
+    return {
+      intent: 'LOCATE_BOOK',
+      success: false,
+      cardTitle: 'Volume Not Found',
+      cardDetail: 'No matching book found on your shelf.',
+      spokenReply: "I couldn't find a matching book on your shelf.",
+    };
   }
 
   // 4. LENDING STATUS ("Who has [Book]?", "Did I lend [Book]?")
   if (lower.includes('who has') || lower.includes('borrowed') || lower.includes('lent')) {
-    const match = fuzzyMatchBook(speech, context.books);
+    const cleanLendSpeech = speech
+      .replace(/^(who\s+has|did\s+i\s+lend|have\s+i\s+lent|who\s+borrowed)\s+/i, '')
+      .trim();
+    const match = fuzzyMatchBook(cleanLendSpeech || speech, context.books);
     if (match) {
       const b = match.book;
       const activeLoan = context.lendingRecords.find(
@@ -309,28 +322,26 @@ export function processVoiceAssistantCommand(
   // First, fuzzy match the book from the library
   const matched = fuzzyMatchBook(speech, context.books);
 
-  // Determine current start page from matched book's last logged page or active reading book
-  // (In inclusive counting, the next session starts at last_completed_end_page + 1)
+  // Fallback to active reading book when no book title was spoken
+  const fallbackBook = !matched
+    ? (context.activeBookId
+        ? context.books.find((b) => b.book_id === context.activeBookId && b.reading_status === 'READING')
+        : null) || context.books.find((b) => b.reading_status === 'READING') || null
+    : null;
+  const targetBook = matched?.book || fallbackBook;
+
+  // Determine current start page from target book's last logged page
   let currentStart = 1;
-  if (matched?.book?.book_id && context.bookLastPages) {
-    const lastEnd = context.bookLastPages[matched.book.book_id] || 0;
+  if (targetBook?.book_id && context.bookLastPages) {
+    const lastEnd = context.bookLastPages[targetBook.book_id] || 0;
     currentStart = lastEnd > 0 ? lastEnd + 1 : 1;
-  } else {
-    const lastActiveBook = context.activeBookId
-      ? context.books.find((b) => b.book_id === context.activeBookId && b.reading_status === 'READING')
-      : null;
-    const activeBook = lastActiveBook || context.books.find((b) => b.reading_status === 'READING');
-    if (activeBook?.book_id && context.bookLastPages) {
-      const lastEnd = context.bookLastPages[activeBook.book_id] || 0;
-      currentStart = lastEnd > 0 ? lastEnd + 1 : 1;
-    }
   }
 
   const parsedRange = parseVoiceLogCommand(speech, currentStart);
 
-  if (matched && parsedRange) {
-    const book = matched.book;
-    const startP = parsedRange.startPage ?? 1;
+  if (targetBook && parsedRange && (parsedRange.pagesRead !== undefined || parsedRange.endPage !== undefined)) {
+    const book = targetBook;
+    const startP = parsedRange.startPage ?? currentStart;
     const endP = parsedRange.endPage ?? (parsedRange.pagesRead ? startP + parsedRange.pagesRead - 1 : startP);
     const pages = parsedRange.pagesRead ?? (endP >= startP ? (endP - startP) + 1 : 0);
 

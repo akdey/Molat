@@ -163,12 +163,15 @@ export const FocusReadingRoomModal: React.FC = () => {
     return books.find((b) => b.book_id === selectedBookId) || focusRoomBook || books[0] || null;
   }, [books, selectedBookId, focusRoomBook]);
 
+  const wakeLockDesiredRef = useRef(false);
+
   // Request Screen Wake Lock to prevent phone from sleeping
   const requestWakeLock = async () => {
     if (typeof navigator === 'undefined' || !('wakeLock' in navigator)) {
       setWakeLockSupported(false);
       return;
     }
+    wakeLockDesiredRef.current = true;
     try {
       if (wakeLockSentinelRef.current) {
         await wakeLockSentinelRef.current.release().catch(() => { });
@@ -188,6 +191,7 @@ export const FocusReadingRoomModal: React.FC = () => {
   };
 
   const releaseWakeLock = async () => {
+    wakeLockDesiredRef.current = false;
     if (wakeLockSentinelRef.current) {
       try {
         await wakeLockSentinelRef.current.release();
@@ -372,7 +376,7 @@ export const FocusReadingRoomModal: React.FC = () => {
     };
     localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
     setHasActiveFocusTimer(true);
-  }, [focusRoomOpen, selectedBookId, sessionStartTime, pausedAt, totalPausedMs, startPage, soundscape, volume]);
+  }, [focusRoomOpen, selectedBookId, sessionStartTime, pausedAt, totalPausedMs, startPage, soundscape, volume, countdown, countdownMode]);
 
   // 3. Wall-Clock Delta Timer & Visibility Change Re-synchronization
   // Even if the phone locks for 45 minutes, Date.now() math guarantees 100% precision with 0 drift.
@@ -398,8 +402,8 @@ export const FocusReadingRoomModal: React.FC = () => {
     const handleVisibility = () => {
       setElapsedSeconds(Math.max(0, calculateElapsed()));
       if (document.visibilityState === 'visible') {
-        // Re-acquire wake lock if requested
-        if (wakeLockActive) {
+        // Re-acquire wake lock if user enabled it
+        if (wakeLockDesiredRef.current) {
           requestWakeLock();
         }
       }

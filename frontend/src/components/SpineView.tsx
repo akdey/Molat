@@ -93,15 +93,18 @@ function getSpineTheme(book: Book) {
   const palette = PALETTES[hash % PALETTES.length];
 
   // Use physical height_mm when known; otherwise organic height variation (180px to 215px)
-  const height = book.height_mm
-    ? Math.round(Math.min(230, Math.max(170, book.height_mm * 0.9)))
+  const validHeight = typeof book.height_mm === 'number' && Number.isFinite(book.height_mm) && book.height_mm > 0;
+  const height = validHeight
+    ? Math.round(Math.min(230, Math.max(170, book.height_mm! * 0.9)))
     : 180 + (hash % 36);
 
   // Use thickness_mm or page_count for proportional spine width (28px to 56px)
-  const thicknessFactor = book.thickness_mm
-    ? Math.min(56, Math.max(28, Math.round(book.thickness_mm * 1.15)))
-    : book.page_count
-    ? Math.min(56, Math.max(28, Math.round(24 + book.page_count * 0.045)))
+  const validThickness = typeof book.thickness_mm === 'number' && Number.isFinite(book.thickness_mm) && book.thickness_mm > 0;
+  const validPages = typeof book.page_count === 'number' && Number.isFinite(book.page_count) && book.page_count > 0;
+  const thicknessFactor = validThickness
+    ? Math.min(56, Math.max(28, Math.round(book.thickness_mm! * 1.15)))
+    : validPages
+    ? Math.min(56, Math.max(28, Math.round(24 + book.page_count! * 0.045)))
     : 40;
 
   return { palette, height, thicknessFactor };
@@ -145,6 +148,18 @@ export const SpineView: React.FC<SpineViewProps> = ({ books }) => {
     books.forEach((b) => set.add(b.location || 'Home Shelf'));
     return Array.from(set).sort();
   }, [books]);
+
+  useEffect(() => {
+    if (activeLocationFilter !== 'ALL' && !distinctLocations.includes(activeLocationFilter)) {
+      setActiveLocationFilter('ALL');
+    }
+  }, [activeLocationFilter, distinctLocations]);
+
+  useEffect(() => {
+    if (activeLocationFilter !== 'ALL' && !distinctLocations.includes(activeLocationFilter)) {
+      setActiveLocationFilter('ALL');
+    }
+  }, [activeLocationFilter, distinctLocations]);
 
   // Group books into stacked wooden shelves
   const shelves = useMemo(() => {
@@ -275,8 +290,8 @@ export const SpineView: React.FC<SpineViewProps> = ({ books }) => {
                 <div className="relative min-h-[225px] flex items-end">
                   <div
                     className={`w-full flex items-end ${
-                      isRemainder ? 'justify-start' : 'justify-between'
-                    } px-1 sm:px-2 pt-6 pb-0.5 gap-1 sm:gap-1.5 overflow-hidden`}
+                      isRemainder ? 'justify-start overflow-x-auto' : 'justify-between overflow-hidden'
+                    } px-1 sm:px-2 pt-6 pb-0.5 gap-1 sm:gap-1.5`}
                   >
                     {shelf.books.map((book, idx) => {
                       const { palette, height, thicknessFactor } = getSpineTheme(book);

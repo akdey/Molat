@@ -60,10 +60,6 @@ export const LibraryInsights: React.FC<LibraryInsightsProps> = ({
   const [growthViewMode, setGrowthViewMode] = useState<'combo' | 'annual' | 'cumulative'>('combo');
   const [hoveredWaveIndex, setHoveredWaveIndex] = useState<number | null>(null);
 
-  if ((loading || refreshing) && books.length === 0) {
-    return <PageSkeletonLoader activeTab="insights" />;
-  }
-
   const totalBooks = books.length;
 
   // 1. Genre Analysis & Distribution
@@ -159,16 +155,15 @@ export const LibraryInsights: React.FC<LibraryInsightsProps> = ({
     const wordCounts: Record<string, { count: number; sampleTitle: string }> = {};
     let totalWords = 0;
 
+    let validTitleCount = 0;
+
     books.forEach((book) => {
-      if (!book.title) return;
+      if (!book.title || !book.title.trim()) return;
+      validTitleCount++;
       totalWords += book.title.trim().split(/\s+/).length;
 
-      // Extract text sources: title + subtitle + notes (short description if present)
-      const textSources = [book.title, book.subtitle, book.notes]
-        .filter(Boolean)
-        .join(' ');
-
-      const rawWords = textSources
+      // Extract text sources: title only so clicking any keyword finds matching books on ShelfScreen
+      const rawWords = book.title
         .replace(/[^\w\s]/g, ' ')
         .split(/\s+/)
         .map((w) => w.trim().toLowerCase())
@@ -196,7 +191,7 @@ export const LibraryInsights: React.FC<LibraryInsightsProps> = ({
     const maxCount = topKeywords.length > 0 ? topKeywords[0].count : 1;
     const minCount = topKeywords.length > 0 ? topKeywords[topKeywords.length - 1].count : 1;
 
-    const avgTitleLength = books.length > 0 ? (totalWords / books.length).toFixed(1) : '0';
+    const avgTitleLength = validTitleCount > 0 ? (totalWords / validTitleCount).toFixed(1) : '0';
 
     const validTitles = books.filter((b) => b.title && b.title.trim().length > 0);
     const sortedByLen = [...validTitles].sort((a, b) => a.title.length - b.title.length);
@@ -304,7 +299,9 @@ export const LibraryInsights: React.FC<LibraryInsightsProps> = ({
     const heatmap = streakSummary?.heatmap_365 || {};
     Object.entries(heatmap).forEach(([dateStr, pages]) => {
       if (pages <= 0) return;
-      const d = new Date(dateStr);
+      const parts = dateStr.split('-').map(Number);
+      if (parts.length !== 3 || parts.some(isNaN)) return;
+      const d = new Date(parts[0], parts[1] - 1, parts[2], 12, 0, 0);
       if (isNaN(d.getTime())) return;
       const dayIdx = d.getDay();
       dayTotals[dayIdx] += pages;
@@ -334,17 +331,18 @@ export const LibraryInsights: React.FC<LibraryInsightsProps> = ({
       }
     });
 
-    const pagesPerHour = totalMins > 0 ? Math.round((totalPgs / totalMins) * 60) : 38;
-    const minutesPerPage = totalPgs > 0 ? (totalMins / totalPgs).toFixed(1) : '1.6';
-    const weekendPct = totalHeatmapPages > 0 ? Math.round((weekendPages / totalHeatmapPages) * 100) : 55;
+    const pagesPerHour = totalMins > 0 ? Math.round((totalPgs / totalMins) * 60) : null;
+    const minutesPerPage = totalPgs > 0 && totalMins > 0 ? (totalMins / totalPgs).toFixed(1) : null;
+    const weekendPct = totalHeatmapPages > 0 ? Math.round((weekendPages / totalHeatmapPages) * 100) : null;
 
     return {
       dayDistribution,
       pagesPerHour,
       minutesPerPage,
       weekendPct,
-      weekdayPct: 100 - weekendPct,
+      weekdayPct: weekendPct !== null ? 100 - weekendPct : null,
       hasSessionData: totalMins > 0,
+      hasHeatmapData: totalHeatmapPages > 0,
       totalLogsTracked: readingLogs.length,
     };
   }, [streakSummary, readingLogs]);
@@ -382,10 +380,17 @@ export const LibraryInsights: React.FC<LibraryInsightsProps> = ({
     let runningTotal = 0;
     const timeline = sorted.map(([year, data], idx) => {
       runningTotal += data.count;
-      const prev = idx > 0 ? sorted[idx - 1][1].count : null;
+      const prevEntry = idx > 0 ? sorted[idx - 1] : null;
+      const prev = prevEntry ? prevEntry[1].count : null;
+      const prevYear = prevEntry ? prevEntry[0] : null;
+      const isConsecutiveYear =
+        prevYear !== null &&
+        prevYear !== 'Pre-App Era' &&
+        year !== 'Pre-App Era' &&
+        Number(year) - Number(prevYear) === 1;
       let yoyPct: number | null = null;
       let yoyTrend: 'up' | 'down' | 'same' | null = null;
-      if (prev !== null && prev > 0 && year !== 'Pre-App Era') {
+      if (prev !== null && prev > 0 && isConsecutiveYear) {
         const diff = data.count - prev;
         yoyPct = Math.round((diff / prev) * 100);
         yoyTrend = diff > 0 ? 'up' : diff < 0 ? 'down' : 'same';
@@ -477,7 +482,11 @@ export const LibraryInsights: React.FC<LibraryInsightsProps> = ({
 
       const isHovered = hoveredGenre === slice.genre;
 
-      return (
+      if ((loading || refreshing) && books.length === 0) {
+    return <PageSkeletonLoader activeTab="insights" />;
+  }
+
+  return (
         <path
           key={slice.genre}
           d={d}
@@ -544,7 +553,11 @@ export const LibraryInsights: React.FC<LibraryInsightsProps> = ({
       areaPath += ` L ${points[points.length - 1].cx} ${padding.top + chartHeight} Z`;
     }
 
-    return (
+    if ((loading || refreshing) && books.length === 0) {
+    return <PageSkeletonLoader activeTab="insights" />;
+  }
+
+  return (
       <div className="w-full space-y-3 pt-1">
         {/* Chart Legend */}
         <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-2xs">
@@ -578,7 +591,11 @@ export const LibraryInsights: React.FC<LibraryInsightsProps> = ({
             {/* Subtle horizontal grid lines */}
             {[0, 0.25, 0.5, 0.75, 1].map((pct) => {
               const y = padding.top + chartHeight * (1 - pct);
-              return (
+              if ((loading || refreshing) && books.length === 0) {
+    return <PageSkeletonLoader activeTab="insights" />;
+  }
+
+  return (
                 <line
                   key={pct}
                   x1={padding.left}
@@ -599,7 +616,11 @@ export const LibraryInsights: React.FC<LibraryInsightsProps> = ({
             {/* Annual Addition Bars */}
             {points.map((pt) => {
               const isHovered = hoveredWaveIndex === pt.idx;
-              return (
+              if ((loading || refreshing) && books.length === 0) {
+    return <PageSkeletonLoader activeTab="insights" />;
+  }
+
+  return (
                 <g
                   key={pt.wave.year}
                   className="cursor-pointer"
@@ -694,7 +715,11 @@ export const LibraryInsights: React.FC<LibraryInsightsProps> = ({
             {/* Cumulative Data Points */}
             {points.map((pt) => {
               const isHovered = hoveredWaveIndex === pt.idx;
-              return (
+              if ((loading || refreshing) && books.length === 0) {
+    return <PageSkeletonLoader activeTab="insights" />;
+  }
+
+  return (
                 <g
                   key={`pt-${pt.wave.year}`}
                   className="cursor-pointer"
@@ -725,6 +750,10 @@ export const LibraryInsights: React.FC<LibraryInsightsProps> = ({
       </div>
     );
   };
+
+  if ((loading || refreshing) && books.length === 0) {
+    return <PageSkeletonLoader activeTab="insights" />;
+  }
 
   return (
     <div className="space-y-6">
@@ -844,7 +873,11 @@ export const LibraryInsights: React.FC<LibraryInsightsProps> = ({
                 );
                 const isHovered = hoveredGenre === slice.genre;
 
-                return (
+                if ((loading || refreshing) && books.length === 0) {
+    return <PageSkeletonLoader activeTab="insights" />;
+  }
+
+  return (
                   <div
                     key={slice.genre}
                     onMouseEnter={() => setHoveredGenre(slice.genre)}
@@ -1022,14 +1055,22 @@ export const LibraryInsights: React.FC<LibraryInsightsProps> = ({
                   sizeClass = 'text-2xs sm:text-xs font-medium text-ink-secondary dark:text-ink-dark-secondary';
                 }
 
-                return (
+                if ((loading || refreshing) && books.length === 0) {
+    return <PageSkeletonLoader activeTab="insights" />;
+  }
+
+  return (
                   <button
                     key={word}
                     onClick={() => {
                       setSearch(word);
                       setActiveTab('shelf');
                     }}
-                    title={`Found in "${sampleTitle}" and ${count - 1} other books. Click to search shelf.`}
+                    title={
+                      count > 1
+                        ? `Found in "${sampleTitle}" and ${count - 1} other book${count - 1 === 1 ? '' : 's'}. Click to search shelf.`
+                        : `Found in "${sampleTitle}". Click to search shelf.`
+                    }
                     className={`inline-flex items-baseline gap-1 px-1.5 py-0.5 rounded-md hover:bg-accent/10 hover:text-accent transition-all duration-200 hover:scale-105 active:scale-95 cursor-pointer ${sizeClass}`}
                   >
                     <span>{word}</span>
@@ -1150,7 +1191,11 @@ export const LibraryInsights: React.FC<LibraryInsightsProps> = ({
                 {publisherData.top.map(([pub, data], idx) => {
                   const pct = Math.round((data.count / (publisherData.totalWithPublisher || 1)) * 100);
                   const colors = ['#C2410C', '#0D9488', '#D97706', '#1E3A8A', '#7C3AED', '#64748B'];
-                  return (
+                  if ((loading || refreshing) && books.length === 0) {
+    return <PageSkeletonLoader activeTab="insights" />;
+  }
+
+  return (
                     <div
                       key={pub}
                       style={{ width: `${pct}%`, backgroundColor: colors[idx % colors.length] }}
@@ -1164,9 +1209,13 @@ export const LibraryInsights: React.FC<LibraryInsightsProps> = ({
               {/* Compact Mobile-Friendly Imprint Pills Grid */}
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 sm:gap-2">
                 {publisherData.top.map(([pub, data], idx) => {
-                  const pct = Math.round((data.count / (books.length || 1)) * 100);
+                  const pct = Math.round((data.count / (publisherData.totalWithPublisher || 1)) * 100);
                   const colors = ['#C2410C', '#0D9488', '#D97706', '#1E3A8A', '#7C3AED', '#64748B'];
-                  return (
+                  if ((loading || refreshing) && books.length === 0) {
+    return <PageSkeletonLoader activeTab="insights" />;
+  }
+
+  return (
                     <div
                       key={pub}
                       className="p-2 sm:p-2.5 rounded-xl border border-rule/50 dark:border-rule-dark/50 bg-surface dark:bg-surface-dark flex items-center justify-between gap-1.5 transition-colors"
@@ -1209,7 +1258,7 @@ export const LibraryInsights: React.FC<LibraryInsightsProps> = ({
                 </p>
               </div>
               <span className="text-3xs font-mono px-2.5 py-1 rounded-full bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-500/20 text-emerald-700 dark:text-emerald-300 font-semibold shrink-0">
-                ~{readingRhythmData.pagesPerHour} pgs/hr
+                {readingRhythmData.pagesPerHour !== null ? `~${readingRhythmData.pagesPerHour} pgs/hr` : 'No timed logs'}
               </span>
             </div>
 
@@ -1218,14 +1267,14 @@ export const LibraryInsights: React.FC<LibraryInsightsProps> = ({
               <div className="p-2.5 rounded-xl border border-rule/50 dark:border-rule-dark/50 bg-surface dark:bg-surface-dark text-center">
                 <span className="text-[10px] text-ink-muted uppercase tracking-wider block font-medium">Reading Pace</span>
                 <span className="font-mono text-base font-bold text-ink dark:text-ink-dark">
-                  {readingRhythmData.minutesPerPage}
+                  {readingRhythmData.minutesPerPage ?? '—'}
                 </span>
                 <span className="text-[10px] text-ink-muted block">minutes / page</span>
               </div>
               <div className="p-2.5 rounded-xl border border-rule/50 dark:border-rule-dark/50 bg-surface dark:bg-surface-dark text-center">
                 <span className="text-[10px] text-ink-muted uppercase tracking-wider block font-medium">Rhythm Bias</span>
                 <span className="font-mono text-base font-bold text-accent dark:text-accent-dark">
-                  {readingRhythmData.weekendPct}%
+                  {readingRhythmData.weekendPct !== null ? `${readingRhythmData.weekendPct}%` : '—'}
                 </span>
                 <span className="text-[10px] text-ink-muted block">Weekend Reader</span>
               </div>
@@ -1262,7 +1311,9 @@ export const LibraryInsights: React.FC<LibraryInsightsProps> = ({
           <div className="pt-2 border-t border-rule/40 dark:border-rule-dark/40 flex items-center justify-between text-3xs text-ink-muted">
             <span>Weekend vs Weekday balance</span>
             <span className="font-mono font-medium text-ink dark:text-ink-dark">
-              {readingRhythmData.weekendPct}% Sat–Sun &bull; {readingRhythmData.weekdayPct}% Mon–Fri
+              {readingRhythmData.weekendPct !== null
+                ? `${readingRhythmData.weekendPct}% Sat–Sun • ${readingRhythmData.weekdayPct}% Mon–Fri`
+                : 'No reading activity yet'}
             </span>
           </div>
         </div>
@@ -1342,7 +1393,11 @@ export const LibraryInsights: React.FC<LibraryInsightsProps> = ({
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2 pt-2 border-t border-rule/40 dark:border-rule-dark/40">
               {acquisitionWaves.timeline.map((wave, idx) => {
                 const isHovered = hoveredWaveIndex === idx;
-                return (
+                if ((loading || refreshing) && books.length === 0) {
+    return <PageSkeletonLoader activeTab="insights" />;
+  }
+
+  return (
                   <div
                     key={wave.year}
                     onMouseEnter={() => setHoveredWaveIndex(idx)}

@@ -175,7 +175,13 @@ class BookRepository:
             update_data["condition"] = val.value if hasattr(val, "value") else str(val)
 
         # Extract genre updates before writing to BookEntity
-        genre_val = update_data.pop("genres", None) or update_data.pop("genre", None)
+        if "genres" in update_data:
+            genre_val = update_data.pop("genres")
+            update_data.pop("genre", None)
+        elif "genre" in update_data:
+            genre_val = update_data.pop("genre")
+        else:
+            genre_val = None
         update_data.pop("categories", None)
 
         for field, value in update_data.items():

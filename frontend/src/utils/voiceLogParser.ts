@@ -14,13 +14,8 @@ export function wordsToNumbers(text: string): string {
   let normalized = text.toLowerCase()
     .replace(/-/g, ' ')
     .replace(/\bto\b/gi, 'to')
-    .replace(/\btoo\b/gi, 'two') // common speech recognition homophone
-    .replace(/\bfor\b/gi, (match, offset, str) => {
-      // If preceded by "page" or followed by "to", it might be "four"
-      const before = str.slice(Math.max(0, offset - 10), offset);
-      if (before.includes('page') || before.includes('from')) return '4';
-      return match;
-    });
+    .replace(/\b(page|from)\s+for\b/gi, '$1 4')
+    .replace(/\bfor\s+to\b/gi, '4 to');
 
   // Replace compound tens like "twenty five" -> "25", "one hundred twenty" -> "120"
   for (const [tenWord, tenVal] of Object.entries(TENS_NUMBERS)) {
@@ -38,8 +33,8 @@ export function wordsToNumbers(text: string): string {
     normalized = normalized.replace(wordRegex, String(val));
   }
 
-  // Handle "hundred" e.g. "1 hundred 20" or "one hundred"
-  normalized = normalized.replace(/(\d+)\s+hundred\s+(\d+)/gi, (_, h, rem) => {
+  // Handle "hundred" e.g. "1 hundred 20", "1 hundred and 20", or "one hundred"
+  normalized = normalized.replace(/(\d+)\s+hundred(?:\s+and)?\s+(\d+)/gi, (_, h, rem) => {
     return String(Number(h) * 100 + Number(rem));
   });
   normalized = normalized.replace(/(\d+)\s+hundred/gi, (_, h) => {
@@ -75,10 +70,10 @@ export interface ParsedVoiceLog {
  * - "up to page 90" -> endPage: 90
  * - "page 10 to 40 for 25 minutes note loved the chapter" -> start: 10, end: 40, duration: 25, note: "loved the chapter"
  */
-export function parseVoiceLogCommand(rawSpeech: string, currentStartPage: number = 0): ParsedVoiceLog | null {
+export function parseVoiceLogCommand(rawSpeech: string, currentStartPage: number = 1): ParsedVoiceLog | null {
   if (!rawSpeech || !rawSpeech.trim()) return null;
 
-  const preprocessed = wordsToNumbers(rawSpeech.trim());
+  let working = wordsToNumbers(rawSpeech.trim());
 
   let startPage: number | undefined = undefined;
   let endPage: number | undefined = undefined;
@@ -89,33 +84,36 @@ export function parseVoiceLogCommand(rawSpeech: string, currentStartPage: number
   let sessionNote: string | undefined = undefined;
 
   // 1. Check for finished book
-  if (/\b(finished(\s+the)?\s+book|completed(\s+the)?\s+book|done\s+with(\s+the)?\s+book|book\s+finished)\b/i.test(preprocessed)) {
+  if (/\b(finished(\s+the)?\s+book|completed(\s+the)?\s+book|done\s+with(\s+the)?\s+book|book\s+finished)\b/i.test(working)) {
     finishedBook = true;
   }
 
-  // 2. Check for rating (e.g. "rated 5 stars", "5 star rating", "5 stars")
-  const ratingMatch = preprocessed.match(/\b([1-5])\s*(?:star|stars)\b/i) ||
-                      preprocessed.match(/\brating\s*(?:of|is)?\s*([1-5])\b/i);
-  if (ratingMatch) {
-    rating = parseInt(ratingMatch[1], 10);
-  }
-
-  // 3. Check for duration: e.g. "for 30 minutes", "30 mins", "in 45 minutes", "duration 20 min"
-  const durationMatch = preprocessed.match(/\b(?:for|in|took|duration)\s+(\d+)\s*(?:mins?|minutes?|m)\b/i) ||
-                        preprocessed.match(/\b(\d+)\s*(?:mins?|minutes?)\b/i);
-  if (durationMatch) {
-    durationMinutes = parseInt(durationMatch[1], 10);
-  }
-
-  // 4. Check for note / comment: e.g. "note: loved it", "thoughts ...", "comment ..."
+  // 2. Check for note / comment first and strip it so numbers in notes don't pollute page ranges
   const noteMatch = rawSpeech.match(/\b(?:note|notes|thoughts?|reflection|comment):\s*(.+)$/i) ||
                     rawSpeech.match(/\b(?:note|notes|thoughts?|reflection|comment)\s+(?:that|is|was)?\s*(.+)$/i);
   if (noteMatch) {
     sessionNote = noteMatch[1].trim();
+    working = working.replace(/\b(?:note|notes|thoughts?|reflection|comment)(?::|\s+(?:that|is|was))?\s*.+$/i, '').trim();
+  }
+
+  // 3. Check for rating and strip it
+  const ratingMatch = working.match(/\b([1-5])\s*(?:star|stars)\b/i) ||
+                      working.match(/\brating\s*(?:of|is)?\s*([1-5])\b/i);
+  if (ratingMatch) {
+    rating = parseInt(ratingMatch[1], 10);
+    working = working.replace(ratingMatch[0], ' ').trim();
+  }
+
+  // 4. Check for duration and strip it so "30 to 40 minutes" doesn't hijack page range
+  const durationMatch = working.match(/\b(?:for|in|took|duration)\s+(\d+)(?:\s*(?:to|-)\s*\d+)?\s*(?:mins?|minutes?|m)\b/i) ||
+                        working.match(/\b(\d+)(?:\s*(?:to|-)\s*\d+)?\s*(?:mins?|minutes?)\b/i);
+  if (durationMatch) {
+    durationMinutes = parseInt(durationMatch[1], 10);
+    working = working.replace(durationMatch[0], ' ').trim();
   }
 
   // 5. Check for explicit range: "from (page)? X to (page)? Y", "page X to (page)? Y", "X through Y", "X to Y"
-  const rangeMatch = preprocessed.match(/(?:from\s+)?(?:page\s+)?(\d+)\s*(?:to|through|-|till|until)\s*(?:page\s+)?(\d+)/i);
+  const rangeMatch = working.match(/(?:from\s+)?(?:page\s+)?(\d+)\s*(?:to|through|-|till|until)\s*(?:page\s+)?(\d+)/i);
 
   if (rangeMatch) {
     const p1 = parseInt(rangeMatch[1], 10);
@@ -124,26 +122,28 @@ export function parseVoiceLogCommand(rawSpeech: string, currentStartPage: number
     endPage = Math.max(p1, p2);
     pagesRead = (endPage - startPage) + 1;
   } else {
-    // 6. Check for delta pages: "add 5 pages", "add 5pages", "read 25 pages", "logged 30 pages", "30 pages"
+    // 6. Check for delta pages: "add 5 pages", "read 25 pages", "logged 30 pages"
     const deltaMatch =
-      preprocessed.match(/\b(?:add|added|read|logged|did|read\s+about)?\s*(\d+)\s*pages?\b/i) ||
-      preprocessed.match(/\b(?:add|added|log|logged)\s+(\d+)\b/i);
+      working.match(/\b(?:add|added|read|logged|did|read\s+about)\s+(\d+)\s*pages?\b/i) ||
+      working.match(/\b(\d+)\s*pages\b/i) ||
+      working.match(/\b(?:add|added|log|logged|read)\s+(\d+)\b/i);
     if (deltaMatch) {
       pagesRead = parseInt(deltaMatch[1], 10);
       startPage = currentStartPage;
       endPage = pagesRead > 0 ? currentStartPage + pagesRead - 1 : currentStartPage;
     } else {
       // 7. Check for single end target: "up to page 80", "until page 80", "reached page 80", "finished at page 80", "page 80"
-      const singleTargetMatch = preprocessed.match(/\b(?:up\s+to|until|reached|finished\s+at|at|ended\s+at|to|through)\s*(?:page)?\s*(\d+)\b/i) ||
-                                preprocessed.match(/\bpage\s+(\d+)\b/i);
+      const singleTargetMatch = working.match(/\b(?:up\s+to|until|reached|finished\s+at|at|ended\s+at|to|through)\s*(?:page)?\s*(\d+)\b/i) ||
+                                working.match(/\bpage\s+(\d+)\b/i);
       if (singleTargetMatch) {
         const target = parseInt(singleTargetMatch[1], 10);
-        if (target >= currentStartPage) {
+        const explicitPage = /\bpage\b/i.test(singleTargetMatch[0]);
+        if (target >= currentStartPage || explicitPage) {
           startPage = currentStartPage;
-          endPage = target;
+          endPage = Math.max(currentStartPage, target);
           pagesRead = (endPage - startPage) + 1;
         } else {
-          // If smaller than currentStartPage, maybe it was a delta
+          // If smaller than currentStartPage without explicit "page", treat as delta
           pagesRead = target;
           startPage = currentStartPage;
           endPage = target > 0 ? currentStartPage + target - 1 : currentStartPage;

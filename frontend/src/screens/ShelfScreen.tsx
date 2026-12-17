@@ -24,6 +24,7 @@ import { FinancialTable } from '../components/FinancialTable';
 import { GenreFilterPopover } from '../components/GenreFilterPopover';
 import { PageSkeletonLoader } from '../components/PageSkeletonLoader';
 import { InlineSpinner } from '../components/InlineSpinner';
+import { parseAndNormalizeGenres } from '../utils/genreNormalizer';
 
 interface ShelfScreenProps {
   onSelectAlcoveBook: (book: AlcoveBookItem) => void;
@@ -98,11 +99,11 @@ export const ShelfScreen: React.FC<ShelfScreenProps> = ({ onSelectAlcoveBook }) 
             const olData = await olRes.json();
             const item = olData[`ISBN:${cleanIsbn}`];
             if (item?.subjects?.length) {
-              const names = (item.subjects as Array<{ name?: string }>)
+              const rawNames = (item.subjects as Array<{ name?: string }>)
                 .map((s) => (s.name || '').trim())
-                .filter(Boolean)
-                .slice(0, 2);
-              if (names.length) resolved = names.join(', ');
+                .filter(Boolean);
+              const normalized = parseAndNormalizeGenres(rawNames, allGenres).slice(0, 2);
+              if (normalized.length) resolved = normalized.join(', ');
             }
           }
         } catch {
@@ -116,15 +117,8 @@ export const ShelfScreen: React.FC<ShelfScreenProps> = ({ onSelectAlcoveBook }) 
               const gbData = await gbRes.json();
               const cats = gbData.items?.[0]?.volumeInfo?.categories as string[] | undefined;
               if (cats?.length) {
-                const cleaned = Array.from(
-                  new Set(
-                    cats
-                      .flatMap((c) => c.split('/'))
-                      .map((s) => s.trim())
-                      .filter((s) => s && s.toLowerCase() !== 'general')
-                  )
-                ).slice(0, 2);
-                if (cleaned.length) resolved = cleaned.join(', ');
+                const normalized = parseAndNormalizeGenres(cats, allGenres).slice(0, 2);
+                if (normalized.length) resolved = normalized.join(', ');
               }
             }
           } catch {
@@ -510,7 +504,9 @@ export const ShelfScreen: React.FC<ShelfScreenProps> = ({ onSelectAlcoveBook }) 
 
         <div className="flex items-center justify-between text-2xs text-ink-muted px-0.5">
           <span>
-            Showing {filteredBooks.length} of {books.length} volumes
+            {activeTab === 'shelf' && shelfScope === 'alcove'
+              ? `Showing ${alcoveOverview?.shared_books?.length || 0} shared Alcove volumes`
+              : `Showing ${filteredBooks.length} of ${books.length} volumes`}
           </span>
           {(loading || refreshing) && (
             <span className="inline-flex items-center gap-1 text-accent dark:text-accent-dark font-medium">

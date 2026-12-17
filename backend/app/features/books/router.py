@@ -107,11 +107,7 @@ async def enrich_missing_covers(
             message="All books in catalogue already have cover images.",
         )
 
-    updated_pairs = []
-    for b in target_books:
-        cover = await cover_enricher.enrich(title=b.title, authors=b.authors, isbn_13=b.isbn_13, isbn_10=b.isbn_10)
-        if cover:
-            updated_pairs.append({"book_id": b.book_id, "cover_url": cover})
+    updated_pairs = await cover_enricher.enrich_missing_covers(target_books)
 
     if updated_pairs:
         await book_repo.batch_update_covers(updated_pairs, user_id=user_id)

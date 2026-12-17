@@ -53,16 +53,18 @@ const CANONICAL_GENRE_MAP: Record<string, string> = {
 const IGNORED_GENRES = new Set(['general', 'misc', 'miscellaneous', 'uncategorized']);
 
 function singularStem(s: string): string {
+  if (!s || typeof s !== 'string') return '';
   return s
     .toLowerCase()
     .trim()
     .replace(/\s+(fiction|novels?|books?|stories|general)$/i, '')
     .replace(/(ies)$/i, 'y')
-    .replace(/(s)$/i, '')
+    .replace(/(?<![suic])s$/i, '')
     .trim();
 }
 
 export function normalizeGenreName(raw: string, existingGenres: string[] = []): string {
+  if (!raw || typeof raw !== 'string') return '';
   const cleaned = raw.replace(/\s+/g, ' ').trim();
   if (!cleaned) return '';
   const lower = cleaned.toLowerCase();
@@ -70,19 +72,21 @@ export function normalizeGenreName(raw: string, existingGenres: string[] = []): 
 
   const mapped = CANONICAL_GENRE_MAP[lower] || cleaned;
   const mappedLower = mapped.toLowerCase();
+  const safeExisting = existingGenres.filter((g): g is string => typeof g === 'string' && g.trim().length > 0);
 
   // Snap to exact existing shelf genre (case-insensitive)
-  const exactExisting = existingGenres.find((g) => g.trim().toLowerCase() === mappedLower);
+  const exactExisting = safeExisting.find((g) => g.trim().toLowerCase() === mappedLower);
   if (exactExisting) return exactExisting;
 
   // Snap to singular/plural match in existing shelf genres
   const mappedStem = singularStem(mapped);
-  const stemExisting = existingGenres.find((g) => {
+  const stemExisting = safeExisting.find((g) => {
     const gl = g.trim().toLowerCase();
+    const gStem = singularStem(g);
     return (
       gl === mappedLower + 's' ||
       gl + 's' === mappedLower ||
-      (mappedStem.length >= 4 && gl === mappedStem)
+      (mappedStem.length >= 4 && gStem === mappedStem)
     );
   });
   if (stemExisting) return stemExisting;
@@ -93,7 +97,8 @@ export function normalizeGenreName(raw: string, existingGenres: string[] = []): 
 export function parseAndNormalizeGenres(rawItems: string[], existingGenres: string[] = []): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
-  for (const item of rawItems) {
+  for (const item of rawItems || []) {
+    if (!item || typeof item !== 'string') continue;
     for (const part of item.split(/[,/]/)) {
       const norm = normalizeGenreName(part, existingGenres);
       if (!norm) continue;

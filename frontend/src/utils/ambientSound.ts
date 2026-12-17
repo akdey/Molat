@@ -7,6 +7,7 @@ let audioCtx: AudioContext | null = null;
 let masterGain: GainNode | null = null;
 let activeNodes: { stop: () => void }[] = [];
 let currentSoundscape: SoundscapeType = 'mute';
+let isPaused = false;
 
 function getAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
@@ -20,8 +21,12 @@ function getAudioContext(): AudioContext | null {
     masterGain.connect(audioCtx.destination);
   }
 
-  if (audioCtx.state === 'suspended') {
-    audioCtx.resume().catch(() => {});
+  if (audioCtx.state === 'suspended' && !isPaused) {
+    audioCtx.resume().then(() => {
+      if (isPaused && audioCtx && audioCtx.state === 'running') {
+        audioCtx.suspend().catch(() => {});
+      }
+    }).catch(() => {});
   }
 
   return audioCtx;
@@ -37,15 +42,18 @@ export function stopAmbientSound() {
   });
   activeNodes = [];
   currentSoundscape = 'mute';
+  isPaused = false;
 }
 
 export function pauseAmbientSound() {
+  isPaused = true;
   if (audioCtx && audioCtx.state === 'running') {
     audioCtx.suspend().catch(() => {});
   }
 }
 
 export function resumeAmbientSound() {
+  isPaused = false;
   if (audioCtx && audioCtx.state === 'suspended' && currentSoundscape !== 'mute') {
     audioCtx.resume().catch(() => {});
   }
@@ -147,7 +155,10 @@ function createFireplaceSound(ctx: AudioContext, destination: GainNode) {
     const delay = 150 + Math.random() * 750;
     crackleTimer = setTimeout(() => {
       try {
-        if (!audioCtx || currentSoundscape !== 'fireplace') return;
+        if (!audioCtx || currentSoundscape !== 'fireplace' || isPaused || audioCtx.state !== 'running') {
+          scheduleCrackle();
+          return;
+        }
         const popOsc = ctx.createOscillator();
         const popGain = ctx.createGain();
         popOsc.type = 'triangle';
@@ -159,6 +170,12 @@ function createFireplaceSound(ctx: AudioContext, destination: GainNode) {
 
         popOsc.connect(popGain);
         popGain.connect(destination);
+        popOsc.onended = () => {
+          try {
+            popOsc.disconnect();
+            popGain.disconnect();
+          } catch {}
+        };
         popOsc.start(now);
         popOsc.stop(now + 0.04);
       } catch {}
@@ -315,7 +332,10 @@ function createForestSound(ctx: AudioContext, destination: GainNode) {
     const delay = 3200 + Math.random() * 3800;
     birdTimer = setTimeout(() => {
       try {
-        if (!audioCtx || currentSoundscape !== 'forest') return;
+        if (!audioCtx || currentSoundscape !== 'forest' || isPaused || audioCtx.state !== 'running') {
+          scheduleChirp();
+          return;
+        }
         const now = ctx.currentTime;
         const baseFreq = 2600 + Math.random() * 800;
 
@@ -332,6 +352,12 @@ function createForestSound(ctx: AudioContext, destination: GainNode) {
 
         birdOsc.connect(birdGain);
         birdGain.connect(destination);
+        birdOsc.onended = () => {
+          try {
+            birdOsc.disconnect();
+            birdGain.disconnect();
+          } catch {}
+        };
         birdOsc.start(now);
         birdOsc.stop(now + 0.15);
       } catch {}
@@ -390,10 +416,10 @@ function createNightSound(ctx: AudioContext, destination: GainNode) {
   tremolo.frequency.setValueAtTime(15, ctx.currentTime);
 
   const tremoloGain = ctx.createGain();
-  tremoloGain.gain.setValueAtTime(0.035, ctx.currentTime);
+  tremoloGain.gain.setValueAtTime(0.015, ctx.currentTime);
 
   const cricketGain = ctx.createGain();
-  cricketGain.gain.setValueAtTime(0.02, ctx.currentTime);
+  cricketGain.gain.setValueAtTime(0.035, ctx.currentTime);
 
   tremolo.connect(tremoloGain);
   tremoloGain.connect(cricketGain.gain);

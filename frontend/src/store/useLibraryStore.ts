@@ -256,7 +256,26 @@ export const useLibraryStore = create<LibraryState>((set, get) => {
   voiceAssistantOpen: false,
   focusRoomOpen: false,
   focusRoomBook: null,
-  hasActiveFocusTimer: typeof localStorage !== 'undefined' && !!localStorage.getItem('molat_active_focus_session_v1'),
+  hasActiveFocusTimer: (() => {
+    if (typeof localStorage === 'undefined') return false;
+    try {
+      const raw = localStorage.getItem('molat_active_focus_session_v1');
+      if (!raw) return false;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed.bookId !== 'string' || typeof parsed.startTime !== 'number') {
+        localStorage.removeItem('molat_active_focus_session_v1');
+        return false;
+      }
+      if (Date.now() - parsed.startTime > 24 * 60 * 60 * 1000) {
+        localStorage.removeItem('molat_active_focus_session_v1');
+        return false;
+      }
+      return true;
+    } catch {
+      localStorage.removeItem('molat_active_focus_session_v1');
+      return false;
+    }
+  })(),
 
   authToken: typeof localStorage !== 'undefined' ? localStorage.getItem('molat_auth_token') : null,
   authUser: typeof localStorage !== 'undefined' ? localStorage.getItem('molat_auth_user') : null,
@@ -323,6 +342,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => {
 
   setDailyGoal: async (goal: number) => {
     const clamped = Math.max(1, Math.min(500, Math.round(goal)));
+    const prevGoal = get().dailyGoal;
     set({ dailyGoal: clamped });
     try {
       await updateSettings({ daily_goal_pages: clamped });
@@ -330,6 +350,8 @@ export const useLibraryStore = create<LibraryState>((set, get) => {
       set({ streakSummary: updated });
       get().addToast(`Daily goal updated to ${clamped} pages`, 'success');
     } catch (err: any) {
+      set({ dailyGoal: prevGoal });
+      get().addToast('Failed to update daily goal', 'error');
       console.warn('Failed to update streak with new goal:', err);
     }
   },
@@ -517,6 +539,8 @@ export const useLibraryStore = create<LibraryState>((set, get) => {
       set({ loading: true, error: null });
     }
     try {
+      const prevGoal = get().dailyGoal;
+      const startToken = get().authToken;
       // Phase 1: Core data needed for initial Home / Shelf / Streak render
       const [bookRes, streakRes, settingsRes, userRes, logsRes, notifRes] = await Promise.allSettled([
         fetchBooks(forceRefresh),
@@ -585,12 +609,24 @@ export const useLibraryStore = create<LibraryState>((set, get) => {
         refreshing: false,
       }));
 
+      // Re-fetch streak summary if server dailyGoal differed from initial default
+      if (loadedGoal !== prevGoal && get().authToken === startToken) {
+        fetchStreakSummary(loadedGoal)
+          .then((updatedStreak) => {
+            if (get().authToken === startToken) {
+              set({ streakSummary: updatedStreak });
+            }
+          })
+          .catch(() => {});
+      }
+
       // Phase 2: Secondary tabs (wishlist, lending, alcoves) staggered after core paint
       Promise.allSettled([
         fetchWishlist(),
         fetchLendingRecords(undefined, forceRefresh),
         fetchAlcoveOverview(),
       ]).then(([wishRes, lendRes, alcoveRes]) => {
+        if (get().authToken !== startToken) return;
         set((state) => ({
           wishlist: wishRes.status === 'fulfilled' ? wishRes.value : state.wishlist,
           lendingRecords: lendRes.status === 'fulfilled' ? lendRes.value : state.lendingRecords,
@@ -658,7 +694,19 @@ export const useLibraryStore = create<LibraryState>((set, get) => {
     try {
       const data = await fetchBooks(forceRefresh);
       writeBooksCache(get().authUser, data.books, data.portfolio);
-      set({ books: data.books, portfolio: data.portfolio });
+      set((state) => ({
+        books: data.books,
+        portfolio: data.portfolio,
+        selectedBook: state.selectedBook
+          ? data.books.find((b) => b.book_id === state.selectedBook?.book_id) || state.selectedBook
+          : null,
+        quickLogBook: state.quickLogBook
+          ? data.books.find((b) => b.book_id === state.quickLogBook?.book_id) || state.quickLogBook
+          : null,
+        lendingModalBook: state.lendingModalBook
+          ? data.books.find((b) => b.book_id === state.lendingModalBook?.book_id) || state.lendingModalBook
+          : null,
+      }));
     } catch (err: any) {
       set({ error: err.message });
       get().addToast(`Error loading books: ${err.message}`, 'error');
@@ -722,7 +770,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => {
 
     // Optimistic update for instant UI feedback
     const optimisticPages = Math.max(0, payload.pages_read || 0);
-    const todayStr = new Date().toISOString().slice(0, 10);
+    const todayStr = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
     const optimisticLog: ReadingLog = {
       log_id: `optimistic-${Date.now()}`,
       book_id: payload.book_id,

@@ -11,11 +11,11 @@ import { parseAndNormalizeGenres } from '../utils/genreNormalizer';
 // Helper functions to convert between ISBN-13 and ISBN-10
 function deriveIsbn10(isbn13: string): string | null {
   const clean = isbn13.replace(/[^0-9X]/gi, '').trim();
-  if (clean.length !== 13 || !clean.startsWith('978')) return null;
+  if (!/^978\d{10}$/.test(clean)) return null;
   const core = clean.substring(3, 12);
   let s = 0;
   for (let i = 0; i < 9; i++) {
-    s += parseInt(core[i]) * (10 - i);
+    s += parseInt(core[i], 10) * (10 - i);
   }
   const rem = (11 - (s % 11)) % 11;
   const cd = rem === 10 ? 'X' : rem.toString();
@@ -24,11 +24,11 @@ function deriveIsbn10(isbn13: string): string | null {
 
 function deriveIsbn13(isbn10: string): string | null {
   const clean = isbn10.replace(/[^0-9X]/gi, '').trim();
-  if (clean.length !== 10) return null;
+  if (!/^\d{9}[\dX]$/i.test(clean)) return null;
   const core = '978' + clean.substring(0, 9);
   let s = 0;
   for (let i = 0; i < 12; i++) {
-    s += parseInt(core[i]) * (i % 2 === 0 ? 1 : 3);
+    s += parseInt(core[i], 10) * (i % 2 === 0 ? 1 : 3);
   }
   const cd = (10 - (s % 10)) % 10;
   return core + cd.toString();
@@ -133,8 +133,10 @@ export const BarcodeScannerModal: React.FC = () => {
   const scanLoopActiveRef = useRef<boolean>(false);
   const scanTimerRef = useRef<number | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const cameraSessionRef = useRef<number>(0);
+  const startDelayRef = useRef<number | null>(null);
 
-  // Stop camera when modal is closed
+  // Stop camera when modal is closed and on unmount
   useEffect(() => {
     if (!scannerOpen) {
       stopCamera();
@@ -143,11 +145,24 @@ export const BarcodeScannerModal: React.FC = () => {
     }
   }, [scannerOpen]);
 
+  useEffect(() => {
+    return () => {
+      stopCamera();
+    };
+  }, []);
+
   const getActiveVideoTrack = (): MediaStreamTrack | null => {
     return streamRef.current?.getVideoTracks()?.[0] ?? null;
   };
 
-  const stopCamera = async () => {
+  const stopCamera = async (invalidateSession = true) => {
+    if (invalidateSession) {
+      cameraSessionRef.current += 1;
+    }
+    if (startDelayRef.current !== null) {
+      window.clearTimeout(startDelayRef.current);
+      startDelayRef.current = null;
+    }
     scanLoopActiveRef.current = false;
     if (scanTimerRef.current !== null) {
       window.clearTimeout(scanTimerRef.current);
@@ -218,9 +233,13 @@ export const BarcodeScannerModal: React.FC = () => {
     });
 
     // Wait for <video> element to mount
-    setTimeout(async () => {
+    const sessionId = ++cameraSessionRef.current;
+    startDelayRef.current = window.setTimeout(async () => {
+      startDelayRef.current = null;
+      if (cameraSessionRef.current !== sessionId) return;
       try {
-        await stopCamera();
+        await stopCamera(false);
+        if (cameraSessionRef.current !== sessionId) return;
 
         if (!navigator.mediaDevices?.getUserMedia) {
           throw new Error('Camera API unavailable in this browser.');
@@ -242,6 +261,10 @@ export const BarcodeScannerModal: React.FC = () => {
           video: videoConstraint,
           audio: false,
         });
+        if (cameraSessionRef.current !== sessionId) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
         streamRef.current = stream;
 
         const videoEl = videoRef.current;
@@ -412,9 +435,7 @@ export const BarcodeScannerModal: React.FC = () => {
       }
 
       const validIsbn =
-        barcodes.map((b) => extractValidIsbn(b.rawValue)).find(Boolean) ||
-        barcodes[0]?.rawValue?.replace(/[^0-9X]/gi, '').trim() ||
-        '';
+        barcodes.map((b) => extractValidIsbn(b.rawValue)).find(Boolean) || '';
 
       if (!validIsbn) {
         setCameraError('Could not read a valid ISBN from that photo. Try a sharper, well-lit close-up.');
@@ -970,7 +991,7 @@ export const BarcodeScannerModal: React.FC = () => {
               />
               <button
                 type="button"
-                onClick={() => lookupMetadata(scannedIsbn)}
+                onClick={() => handleIsbnIdentified(scannedIsbn.replace(/[^0-9X]/gi, '').trim())}
                 disabled={lookingUp || !scannedIsbn.trim()}
                 className="px-3 py-1.5 rounded-lg bg-surface dark:bg-surface-dark border border-rule dark:border-rule-dark hover:border-accent text-xs font-medium flex items-center gap-1 transition-colors"
                 title="Lookup details via Open Library & Google Books"

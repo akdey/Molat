@@ -4,6 +4,7 @@ import logging
 from datetime import datetime
 from typing import List, Optional
 from zoneinfo import ZoneInfo
+from fastapi import HTTPException
 from sqlalchemy import select, delete, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.features.lending.entity import LendingEntity
@@ -16,11 +17,18 @@ IST = ZoneInfo("Asia/Kolkata")
 
 def _to_lending(e: LendingEntity, book: Optional[BookEntity] = None) -> LendingRecord:
     today = datetime.now(IST).date()
+    end_ref = today
+    if e.status == "RETURNED" and e.returned_date:
+        try:
+            end_ref = datetime.strptime(str(e.returned_date), "%Y-%m-%d").date()
+        except (ValueError, TypeError):
+            end_ref = today
+
     days_lent = 0
     if e.lent_date:
         try:
             l_d = datetime.strptime(str(e.lent_date), "%Y-%m-%d").date()
-            days_lent = max(0, (today - l_d).days)
+            days_lent = max(0, (end_ref - l_d).days)
         except (ValueError, TypeError) as err:
             logger.warning(f"Could not parse lent_date '{e.lent_date}': {err}")
 
@@ -115,12 +123,29 @@ class LendingRepository:
         book_res = await self.session.execute(book_stmt)
         book = book_res.scalar_one_or_none()
         if book:
-            book.location = f"Lent to {payload.borrower_name}"
+            book.location = f"Lent to {payload.borrower_name}"[:200]
             book.updated_at = now_str
 
         await self.session.commit()
         await self.session.refresh(entity)
         return _to_lending(entity, book)
+
+    async def delete(self, lending_id: str, user_id: str = "owner") -> bool:
+        stmt = select(LendingEntity).where(LendingEntity.user_id == user_id, LendingEntity.lending_id == lending_id)
+        entity = (await self.session.execute(stmt)).scalar_one_or_none()
+        if not entity:
+            return False
+
+        if entity.status == LendingStatus.ACTIVE.value:
+            book_stmt = select(BookEntity).where(BookEntity.user_id == user_id, BookEntity.book_id == entity.book_id)
+            book = (await self.session.execute(book_stmt)).scalar_one_or_none()
+            if book and book.location and book.location.startswith("Lent to "):
+                book.location = "Home Shelf"
+                book.updated_at = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S")
+
+        await self.session.delete(entity)
+        await self.session.commit()
+        return True
 
     async def return_book(self, lending_id: str, payload: LendingRecordReturn, user_id: str = "owner") -> Optional[LendingRecord]:
         stmt = select(LendingEntity).where(LendingEntity.user_id == user_id, LendingEntity.lending_id == lending_id)
@@ -128,6 +153,8 @@ class LendingRepository:
         entity = result.scalar_one_or_none()
         if not entity:
             return None
+        if entity.status != LendingStatus.ACTIVE.value:
+            raise HTTPException(status_code=409, detail="Lending record is already returned")
 
         today_str = datetime.now(IST).strftime("%Y-%m-%d")
         now_str = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S")
@@ -146,3 +173,20 @@ class LendingRepository:
         await self.session.commit()
         await self.session.refresh(entity)
         return _to_lending(entity, book)
+
+    async def delete(self, lending_id: str, user_id: str = "owner") -> bool:
+        stmt = select(LendingEntity).where(LendingEntity.user_id == user_id, LendingEntity.lending_id == lending_id)
+        entity = (await self.session.execute(stmt)).scalar_one_or_none()
+        if not entity:
+            return False
+
+        if entity.status == LendingStatus.ACTIVE.value:
+            book_stmt = select(BookEntity).where(BookEntity.user_id == user_id, BookEntity.book_id == entity.book_id)
+            book = (await self.session.execute(book_stmt)).scalar_one_or_none()
+            if book and book.location and book.location.startswith("Lent to "):
+                book.location = "Home Shelf"
+                book.updated_at = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S")
+
+        await self.session.delete(entity)
+        await self.session.commit()
+        return True

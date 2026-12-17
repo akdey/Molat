@@ -72,7 +72,7 @@ class BookBase(BaseModel):
         """Calculates ISBN-10 from ISBN-13 and vice-versa if only one is provided."""
         if self.isbn_13 and not self.isbn_10:
             clean13 = self.isbn_13.replace("-", "").replace(" ", "").strip()
-            if len(clean13) == 13 and clean13.startswith("978"):
+            if len(clean13) == 13 and clean13.startswith("978") and clean13[3:12].isdigit():
                 core = clean13[3:12]
                 s = sum(int(core[i]) * (10 - i) for i in range(9))
                 rem = (11 - (s % 11)) % 11
@@ -80,7 +80,7 @@ class BookBase(BaseModel):
                 self.isbn_10 = core + cd
         elif self.isbn_10 and not self.isbn_13:
             clean10 = self.isbn_10.replace("-", "").replace(" ", "").strip()
-            if len(clean10) == 10:
+            if len(clean10) == 10 and clean10[:9].isdigit():
                 core = "978" + clean10[:9]
                 s = sum(int(core[i]) * (1 if i % 2 == 0 else 3) for i in range(12))
                 cd = str((10 - (s % 10)) % 10)
@@ -121,6 +121,35 @@ class BookUpdate(BaseModel):
     notes: Optional[str] = None
     alcove_id: Optional[str] = None
     held_by_label: Optional[str] = None
+
+    @field_validator("isbn_10", "isbn_13", mode="before")
+    @classmethod
+    def clean_isbn(cls, v: Any) -> Optional[str]:
+        if v is None or v == "":
+            return None
+        cleaned = str(v).replace("-", "").replace(" ", "").strip()
+        if cleaned.startswith("'"):
+            cleaned = cleaned[1:]
+        return cleaned or None
+
+    @model_validator(mode="after")
+    def sync_both_isbns(self) -> "BookUpdate":
+        if self.isbn_13 and not self.isbn_10:
+            clean13 = self.isbn_13.replace("-", "").replace(" ", "").strip()
+            if len(clean13) == 13 and clean13.startswith("978") and clean13[3:12].isdigit():
+                core = clean13[3:12]
+                s = sum(int(core[i]) * (10 - i) for i in range(9))
+                rem = (11 - (s % 11)) % 11
+                cd = "X" if rem == 10 else str(rem)
+                self.isbn_10 = core + cd
+        elif self.isbn_10 and not self.isbn_13:
+            clean10 = self.isbn_10.replace("-", "").replace(" ", "").strip()
+            if len(clean10) == 10 and clean10[:9].isdigit():
+                core = "978" + clean10[:9]
+                s = sum(int(core[i]) * (1 if i % 2 == 0 else 3) for i in range(12))
+                cd = str((10 - (s % 10)) % 10)
+                self.isbn_13 = core + cd
+        return self
 
 
 class Book(BookBase):

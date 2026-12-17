@@ -1,6 +1,6 @@
 # backend/app/features/reading/router.py
 from typing import List, Optional
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from app.core.security import get_current_user_id, require_authenticated_user
 from app.features.reading.models import ReadingLog, ReadingLogCreate, StreakSummaryResponse
 from app.features.reading.repository import ReadingRepository
@@ -58,5 +58,7 @@ async def delete_reading_log(
     user_id: str = Depends(require_authenticated_user),
 ):
     """Deletes a reading session log."""
-    await reading_repo.delete(log_id, user_id=user_id)
+    deleted = await reading_repo.delete(log_id, user_id=user_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Reading log not found")
     return None

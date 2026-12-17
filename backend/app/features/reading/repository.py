@@ -3,7 +3,8 @@ import uuid
 from datetime import datetime
 from typing import List, Optional
 from zoneinfo import ZoneInfo
-from sqlalchemy import select
+from fastapi import HTTPException
+from sqlalchemy import select, delete as sa_delete
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.features.reading.entity import ReadingLogEntity
 from app.features.reading.models import ReadingLog, ReadingLogCreate
@@ -71,6 +72,9 @@ class ReadingRepository:
             ).scalar_one_or_none()
             is_alcove_member = membership is not None
 
+        if not book or (not is_owner and not is_alcove_member):
+            raise HTTPException(status_code=404, detail="Book not found")
+
         entity = ReadingLogEntity(
             log_id=new_log_id,
             user_id=user_id,
@@ -114,7 +118,10 @@ class ReadingRepository:
                 )
                 self.session.add(state)
 
-            state.current_page = max(state.current_page or 0, data.end_page)
+            next_page = max(state.current_page or 0, data.end_page)
+            if book.page_count and book.page_count > 0:
+                next_page = min(book.page_count, next_page)
+            state.current_page = next_page
             if data.finished_book:
                 state.reading_status = "COMPLETED"
                 if data.rating is not None:
@@ -126,3 +133,12 @@ class ReadingRepository:
         await self.session.commit()
         await self.session.refresh(entity)
         return _to_reading_log(entity)
+
+    async def delete(self, log_id: str, user_id: str = "owner") -> bool:
+        stmt = (
+            sa_delete(ReadingLogEntity)
+            .where(ReadingLogEntity.log_id == log_id, ReadingLogEntity.user_id == user_id)
+        )
+        result = await self.session.execute(stmt)
+        await self.session.commit()
+        return (result.rowcount or 0) > 0

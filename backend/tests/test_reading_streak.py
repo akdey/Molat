@@ -288,7 +288,8 @@ async def test_api_log_reading_auto_transition_to_completed_with_rating():
 @pytest.mark.anyio
 async def test_api_log_reading_inclusive_page_counting_samples():
     new_book = await app.state.storage.books.create(
-        BookCreate(title="Inclusive Pages Novel", purchase_price=150.0, rp=300.0)
+        BookCreate(title="Inclusive Pages Novel", purchase_price=150.0, rp=300.0),
+        user_id="usr_test",
     )
 
     # Sample 1: start_page = 48, end_page = 52 -> pages_read = 5

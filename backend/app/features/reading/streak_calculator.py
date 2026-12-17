@@ -45,7 +45,16 @@ def calculate_streak_summary(
         if not log.session_date:
             continue
         try:
-            d = datetime.strptime(log.session_date[:10], "%Y-%m-%d").date()
+            raw = log.session_date.strip()
+            if len(raw) == 10:
+                d = datetime.strptime(raw, "%Y-%m-%d").date()
+            else:
+                dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+                if dt.tzinfo is not None:
+                    dt = dt.astimezone(IST)
+                d = dt.date()
+            if d < date(1970, 1, 1):
+                continue
             daily_pages[d] = daily_pages.get(d, 0) + max(0, log.pages_read)
         except ValueError:
             continue
@@ -83,7 +92,7 @@ def calculate_streak_summary(
     frozen_dates: Set[date] = set()
 
     if all_dates:
-        earliest_date = min(all_dates[0], today)
+        earliest_date = max(date(1970, 1, 1), min(all_dates[0], today))
         scan_d = earliest_date
         while scan_d <= today:
             pgs = daily_pages.get(scan_d, 0)

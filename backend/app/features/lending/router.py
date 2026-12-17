@@ -91,5 +91,10 @@ async def delete_lending_record(
     user_id: str = Depends(require_authenticated_user),
 ):
     """Deletes a lending record."""
-    await lending_repo.delete(lending_id, user_id=user_id)
+    deleted = await lending_repo.delete(lending_id, user_id=user_id)
+    if not deleted:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Lending record '{lending_id}' not found",
+        )
     return None

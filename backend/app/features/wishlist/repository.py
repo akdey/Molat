@@ -91,36 +91,52 @@ class WishlistRepository:
         purchase_date = datetime.now(IST).strftime("%Y-%m-%d")
         new_book_id = await self._generate_next_book_id(user_id)
 
+        cond = req.condition or BookCondition.GOOD
+        purchase_price = req.purchase_price if req.purchase_price is not None else w_item.target_price
         book_entity = BookEntity(
             user_id=user_id,
             book_id=new_book_id,
             title=w_item.title,
             authors=w_item.authors,
             isbn_13=w_item.isbn_13,
-            purchase_price=req.purchase_price,
+            purchase_price=purchase_price,
             rp=w_item.expected_rp,
-            condition=req.condition.value if hasattr(req.condition, "value") else str(req.condition),
+            condition=cond.value if hasattr(cond, "value") else str(cond),
             location=req.location or "Home Shelf",
             purchase_date=purchase_date,
             reading_status=ReadingStatus.UNREAD.value,
+            notes=w_item.notes,
             created_at=now_str,
             updated_at=now_str,
         )
         self.session.add(book_entity)
 
         if w_item.genre:
+            from sqlalchemy import func
+            from sqlalchemy.orm import selectinload
             from app.features.genres.entity import GenreEntity, BookGenreEntity
+            seen_genre_ids = set()
             for gname in [g.strip() for g in w_item.genre.split(",") if g.strip()]:
-                g_stmt = select(GenreEntity).where(GenreEntity.name == gname)
+                g_stmt = select(GenreEntity).where(func.lower(GenreEntity.name) == gname.lower())
                 g_res = await self.session.execute(g_stmt)
                 genre_ent = g_res.scalar_one_or_none()
                 if not genre_ent:
                     genre_ent = GenreEntity(id=str(uuid.uuid4()), name=gname)
                     self.session.add(genre_ent)
                     await self.session.flush()
-                self.session.add(BookGenreEntity(book_id=new_book_id, genre_id=genre_ent.id))
+                if genre_ent.id not in seen_genre_ids:
+                    seen_genre_ids.add(genre_ent.id)
+                    self.session.add(BookGenreEntity(book_id=new_book_id, genre_id=genre_ent.id))
 
         await self.session.delete(w_item)
         await self.session.commit()
-        await self.session.refresh(book_entity)
-        return _to_book(book_entity)
+
+        from sqlalchemy.orm import selectinload
+        refreshed = (
+            await self.session.execute(
+                select(BookEntity)
+                .options(selectinload(BookEntity.genres))
+                .where(BookEntity.user_id == user_id, BookEntity.book_id == new_book_id)
+            )
+        ).scalar_one()
+        return _to_book(refreshed)
