@@ -40,7 +40,7 @@
    - Genre distribution, **Title Anatomy** (word frequency cloud from `book.title`), **Historical Publication Eras**, **Acquisition Waves** (YoY only for consecutive numeric years), **Reader's Clock** (only show timed pace/rhythm when real session/heatmap data exists — never fabricate fallback numbers).
 9. **"Pick My Next Read" (TBR Randomizer).**
 10. **Backup & Portability:**
-    - 1-tap **Export / Import JSON Archive** via Android Storage Access Framework (`ACTION_CREATE_DOCUMENT` / `ACTION_OPEN_DOCUMENT`), plus optional **Google Drive AppData backup**.
+    - 1-tap **Export / Import JSON Archive** via Android Storage Access Framework (`ACTION_CREATE_DOCUMENT` / `ACTION_OPEN_DOCUMENT`) containing `books`, `reading_logs` (all individual reading sessions), `loans`, `wishlist`, and `settings`, plus optional **Google Drive AppData backup**.
 
 ### What We Drop (Zero Backend / Zero Cloud)
 - FastAPI server, PostgreSQL/Supabase, JWT Auth, Mailbrix Email OTP.
@@ -205,3 +205,50 @@ Ensure these rules are enforced in the Kotlin domain layer from day 1:
 3. **Milestone 3 (Habits & Streaks):** Reading Log entry, `StreakCalculator` + 3-Shield Freeze Bank, 365-Day Heatmap, Home Dashboard with active book switcher.
 4. **Milestone 4 (Focus Room & Voice):** Wall-clock Focus Timer + Foreground Service + 8 Offline Soundscapes (Media3), Hold-to-Talk Voice Assistant (`SpeechRecognizer` + `TextToSpeech`).
 5. **Milestone 5 (Collector, Analytics & Release):** Proportional Spine View, Financial Portfolio Ledger, Lending + WhatsApp Intent, Wishlist + Acquire, Analytics Screen, ML Kit Quote OCR, Goodreads CSV Import, JSON/Drive Backup, Glance Home Widget, Play Store release prep.
+
+---
+
+## 6. Exact Algorithms, Formulas & Constants
+
+### A. Streak & 3-Shield Freeze Bank (`StreakCalculator`)
+- **Daily aggregation:** Group `ReadingLog` by `LocalDate.parse(sessionDate)` (clamped `>= 1970-01-01`). Sum `max(0, pagesRead)` per date.
+- **14-day rolling velocity:** `round1Decimal(sum(dailyPages[today - 0..13]) / 14.0)`.
+- **365-day Heatmap:** For `i` in `364 downTo 0` (`today - i` days):
+  - `0` pgs -> `0`, `< 10` -> `1`, `< 20` -> `2`, `< 50` -> `3`, `>= 50` -> `4`.
+- **Chronological simulation** (`scanDate` from `min(earliestLogDate, today)` to `today`):
+  - `getNeededDays(freezeBank, inRecovery)`: `0 -> (if (inRecovery) 3 else 7)`, `1 -> 5`, `2 -> 7`, `>=3 -> 7`.
+  - **Past day (`scanDate < today`):**
+    - If `pgs > 0`: `runningStreak++`, `longestStreak = max(longestStreak, runningStreak)`. If `freezeBank < 3`, `progressDays++`; when `progressDays >= getNeededDays(...)`, `freezeBank++`, `progressDays = 0`, `inRecovery = false`.
+    - Else (`pgs == 0`) & `runningStreak > 0`:
+      - If `freezeBank > 0`: `freezeBank--`, `frozenDates.add(scanDate)`, `progressDays = 0`, if `freezeBank == 0` then `inRecovery = true`.
+      - Else: `runningStreak = 0`, `progressDays = 0`, `inRecovery = false`.
+  - **Today (`scanDate == today`):**
+    - If `pgs > 0`: same increment as past day.
+    - Else: do **not** consume a freeze and do **not** break streak (`streakAtRisk = (todayPages == 0 && currentStreak > 0)`).
+- `graceFreezeUsed = (today.minusDays(1) in frozenDates)`.
+
+### B. 7-Tier Cover & Metadata Enrichment Waterfall
+Timeout `6s` per request; enforce HTTPS (`http://` -> `https://`); reject URLs containing `data:image`, `pixel.gif`, `1x1`, `blank.gif`, `spacer.gif`, `placeholder`, `default_cover`, `no_cover`:
+1. `https://www.googleapis.com/books/v1/volumes?q=isbn:{isbn}&maxResults=1` -> `imageLinks.extraLarge || large || medium || thumbnail`
+2. `https://www.googleapis.com/books/v1/volumes?q=intitle:{title}+inauthor:{primaryAuthor}&maxResults=1`
+3. `https://itunes.apple.com/search?term={title+author}&country=IN&media=ebook&entity=ebook&limit=1` -> `artworkUrl100.replace("100x100bb", "600x600bb")`
+4. Same iTunes Search with `country=US`
+5. `https://openlibrary.org/search.json?isbn={isbn}&fields=cover_i&limit=1` -> `https://covers.openlibrary.org/b/id/{cover_i}-L.jpg`
+6. `https://openlibrary.org/search.json?title={title}&author={primaryAuthor}&fields=cover_i&limit=1`
+7. `https://covers.openlibrary.org/b/isbn/{isbn}-L.jpg`
+
+### C. Proportional Spine View Geometry
+- **Height (dp):** If `heightMm > 0`, `clamp(round(heightMm * 0.9), 170, 230)`; else `180 + (hash % 36)`.
+- **Width / Thickness (dp):** If `thicknessMm > 0`, `clamp(round(thicknessMm * 1.15), 28, 56)`; else if `pageCount > 0`, `clamp(round(24 + pageCount * 0.045), 28, 56)`; else `40`.
+- Hash `bookId + title` into a curated literary cloth/leather palette (deep navy, burgundy, forest green, warm ochre, charcoal, parchment `#DCD4C4`).
+
+### D. Focus Room Wall-Clock Arithmetic
+- Persist active session (`bookId`, `startTimeMs`, `pausedAtMs`, `totalPausedMs`, `startPage`, `soundscape`, `volume`, `countdownSec`, `countdownMode`) and auto-purge if `now - startTimeMs > 24h`.
+- `elapsedMs = (pausedAtMs ?: now) - startTimeMs - totalPausedMs`.
+- `pagesRead = (endPage - startPage) + 1`, `velocityPgsPerMin = pagesRead / (elapsedMs / 60000.0)`.
+
+### E. Genre Normalization Map
+- Ignore: `general`, `misc`, `miscellaneous`, `uncategorized`.
+- Canonical map: `thrillers/suspense -> Thriller`, `mysteries/detective -> Mystery`, `biographies/biography & autobiography -> Biography`, `memoirs -> Memoir`, `classics -> Classic`, `essays -> Essay`, `histories -> History`, `poems -> Poetry`, `short stories -> Short Story`, `comics & graphic novels/graphic novels -> Graphic Novel`, `science fiction/sci fi -> Sci-Fi`, `young adult fiction -> Young Adult`, `juvenile fiction -> Children`, `self help -> Self-Help`, `novels -> Novel`, `romances -> Romance`, `fantasies -> Fantasy`, `horrors -> Horror`, `philosophies -> Philosophy`, `psychologies -> Psychology`.
+- Snap to existing shelf genres case-insensitively or by `singularStem` (strip trailing `fiction|novels?|books?|stories|general`, `-ies -> y`, trailing `s` except after `s/u/i/c`).
+
